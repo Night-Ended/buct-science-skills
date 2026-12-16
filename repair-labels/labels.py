@@ -46,12 +46,12 @@ def edit(src, config, out):
             or mask.crop(box).getbbox()
         ):
             raise ValueError("outside or overlapping box")
-        if not r.get("flat_checked"):
+        if r.get("flat_checked") is not True:
             raise ValueError("inspect for graphics under text")
         patch = Image.new(im.mode, (w, h), r["background"])
         d = ImageDraw.Draw(patch)
         txt = r["text"]
-        if not txt.strip() and not r.get("delete"):
+        if not txt.strip() and r.get("delete") is not True:
             raise ValueError("implicit deletion")
         sz = None
         if txt.strip():

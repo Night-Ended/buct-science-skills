@@ -63,9 +63,7 @@ def main():
                 errors.append("missing " + k)
             continue
         try:
-            if s.get("type") == "path" or (
-                k in ["editable_source", "export_artifact"] and isinstance(r[k], str)
-            ):
+            if s.get("type") == "path" or (k in ["editable_source", "export_artifact"]):
                 p = path(r[k])
                 if s.get("value") and p != path(s["value"]):
                     errors.append("wrong path " + k)

@@ -1,5 +1,6 @@
 """python series.py plan.json new_dir. Trusted local SVGs; no external links."""
 
+import io
 import base64
 import hashlib
 import json
@@ -71,11 +72,19 @@ def apply(plan, out):
     out.mkdir(exist_ok=False)
     lib = cfg["roles"]
     record = []
+    assets = {}
+
+    def allowed(value):
+        path = (plan.parent / value).resolve()
+        if plan.parent.resolve() not in path.parents or not path.is_file():
+            raise ValueError("stage all approved inputs beside the plan")
+        return path
+
     for page in cfg["figures"]:
         name = page["name"]
         if not re.fullmatch(r"[\w-]+", name) or (out / (name + ".svg")).exists():
             raise ValueError("unique name")
-        t = tree(plan.parent / page["input"])
+        t = tree(allowed(page["input"]))
         before = topology(t)
         hits = []
         for key, role in page["map"].items():
@@ -94,12 +103,12 @@ def apply(plan, out):
                 obj.set(k, str(v))
             if "png" in spec:
                 assert E.QName(obj).localname == "image"
-                path = plan.parent / spec["png"]
-                with Image.open(path) as pic:
+                data = allowed(spec["png"]).read_bytes()
+                with Image.open(io.BytesIO(data)) as pic:
                     if pic.format != "PNG":
                         raise ValueError("PNG asset expected")
                     pic.verify()
-                data = path.read_bytes()
+                assets[role] = data
                 item["sha256"] = hashlib.sha256(data).hexdigest()
                 obj.attrib.pop("href", None)
                 obj.set(
@@ -121,11 +130,16 @@ def apply(plan, out):
             dict(figure=name, objects=hits, pixels=render(svg, out / (name + ".png")))
         )
     (out / "mapping.json").write_text(json.dumps(record, ensure_ascii=False, indent=2))
+    active = {hit["role"] for entry in record for hit in entry["objects"]}
+    lib = {k: v for k, v in lib.items() if k in active}
     for key, r in lib.items():
         if "png" in r:
-            data = (plan.parent / r["png"]).read_bytes()
+            data = assets[key]
             r["png"] = hashlib.sha256(data).hexdigest() + ".png"
-            (out / r["png"]).write_bytes(data)
+            target = out / r["png"]
+            if target.exists() and target.read_bytes() != data:
+                raise ValueError("asset name collision")
+            target.write_bytes(data)
     (out / "style.json").write_text(
         json.dumps(dict(roles=lib), ensure_ascii=False, indent=2)
     )

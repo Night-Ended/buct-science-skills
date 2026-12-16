@@ -279,11 +279,30 @@ def run(spec, source, out):
                         )
                     vector = get("require_vector")
                     if vector is not None:
+                        content = [
+                            path
+                            for path in drawing
+                            if path.get("items")
+                            and (
+                                path.get("color") is not None
+                                or (
+                                    path.get("fill") is not None
+                                    and abs(
+                                        path["rect"].width * path["rect"].height
+                                        - page.rect.width * page.rect.height
+                                    )
+                                    > 1
+                                )
+                            )
+                        ]
                         log(
                             "require_vector",
                             vector,
-                            notes["paths"],
-                            type(vector) is bool and bool(drawing) == vector,
+                            dict(
+                                content_paths=len(content), embedded_images=len(images)
+                            ),
+                            vector is False
+                            or (vector is True and bool(content) and not images),
                         )
         for k in ("dpi", "resolution", "resolution_dpi", "transparent", "transparency"):
             if k in cfg and k not in checks:
