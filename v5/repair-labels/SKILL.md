@@ -43,7 +43,7 @@ python3 "$S/compose.py" survey "$I" scan
 - region 是允许查找及排版的范围，像素框一律左上含、右下不含。protected 填禁改矩形。同名多处按证据缩窄范围，或填相对该框的 side 为 left、right、top、bottom。脚本逐字号匹配原字形，选区须唯一，避开其余墨迹。原字色不同另给 source_color。可锁定 source_sha256。
 - 原字体未知时，清晰的纯英文字母单词可在目标指定 `"locate_via":"ocr"`，同时视读确认。若字框左右各差至多一列淡边，脚本会核实像素连接并再认一次，仍须与原图逐字核实，另查字号与同排文字是否一致。仅这一模式可不填 source_font 和 source_sizes。公式、中文或无法唯一定位时，回查原件并人工核准位置。不得取首个命中代替判断。同名多处默认参考原字号。OCR 路径仅在许可主字体和范围内能唯一逐像素重现同名词时采用字号上限。review_size 表示仍须人工核对。工单另有要求时可对该目标设 match_peer 为 false 并按指定范围设置字号。
 - fonts 只列真实授权字体，主字体在前。可填确切家族名或 `{"font":"授权文件路径","face":0}`。缺字先查许可备选，只有允许跨字库时设全局 allow_runs 为 true。组合附标、缺字、字体替代或无可用空间须另核。
-- language 用 en、zh 或 bilingual。双语 text 以 `\n` 分两段，默认中文在上，反序指定 order 为 en-zh。段内允许自动换行时，keep 列出不可拆词组，公式或禁换行用 nowrap 为 true。中文稿的原样科学常量须明确许可后设 literal 为 true。删除同时给空串和 delete 为 true。词表可用 terms_file 指向同目录 JSON 数组，逐项含 id、original、text，覆盖所有目标。
+- language 用 en、zh 或 bilingual。双语 text 以 `\n` 分两段，默认中文在上，反序指定 order 为 en-zh。段内允许自动换行时，用 keep 列出不可拆词组。数值连同复合单位、中文量词一起列入，例如 `"keep":["5 mg L⁻¹","5 毫克"]`，只填原文中确有的整串，不依赖自动识别。公式或禁换行用 nowrap 为 true。中文稿的原样科学常量须明确许可后设 literal 为 true。删除同时给空串和 delete 为 true。词表可用 terms_file 指向同目录 JSON 数组，逐项含 id、original、text，覆盖所有目标。
 
 ## 排版、视读、交付
 

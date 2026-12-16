@@ -163,6 +163,14 @@ def locate(img,mask,region,old,source,sizes,bg,color,side,words=None):
     below=occupied.crop((0,b,width,height)).getbbox()
     top=above[3]+3 if above else 0
     bottom=b+below[1]-3 if below else height
+    if not top<t<b<bottom:
+        # A divider next to a word can span the full search region.
+        # Measure vertical clearance over the old ink first. The lateral
+        # limits below still use the entire height, followed by a mask check.
+        above=occupied.crop((l,0,r,t)).getbbox()
+        below=occupied.crop((l,b,r,height)).getbbox()
+        top=above[3]+3 if above else 0
+        bottom=b+below[1]-3 if below else height
     require(top<t<b<bottom,"adjacent non-text ink; inspect context")
     left=occupied.crop((0,top,l,bottom)).getbbox()
     right=occupied.crop((r,top,width,bottom)).getbbox()

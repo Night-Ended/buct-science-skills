@@ -42,6 +42,8 @@ def confirm(source,plan,rendered,readings,dest):
         if proof["observed"]!=item["text"] or proof.get("clear") is not True:
             raise ValueError("unconfirmed visual reading "+str(key))
         if item.get("delete") is True:
+            if proof.get("erased") is not True:
+                raise ValueError("explicit visual confirmation of deletion required")
             if changed(crop,Image.new(crop.mode,crop.size,edits[key]["background"])).getbbox():
                 raise ValueError("residual ink")
         elif item.get("original")!=item["text"] and not diff.crop(box).getbbox():
