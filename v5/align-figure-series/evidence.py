@@ -231,11 +231,15 @@ def visible_heads(t, png, render):
             raise ValueError("manual review: unsupported arrow")
         tip=lookup(t,ref[5:-1])
         if (tip.tag!=SVG+"marker" or tip.get("orient") not in ("auto","auto-start-reverse")
-            or len(tip)!=1 or tip[0].tag!=SVG+"path" or tip[0].get("transform") or tip.get("transform")):
+            or len(tip)!=1 or tip[0].tag not in (SVG+"path",SVG+"polygon") or tip[0].get("transform") or tip.get("transform")):
             raise ValueError("manual review: complex marker")
         num=r"([-+]?(?:\d+(?:\.\d*)?|\.\d+))"
         pair=num+r"[\s,]+"+num
-        m=re.fullmatch(r"\s*M\s*"+pair+r"\s*L\s*"+pair+r"\s*L\s*"+pair+r"\s*[Zz]\s*",tip[0].get("d",""))
+        if tip[0].tag==SVG+"polygon":
+            m=re.fullmatch(r"\s*"+pair+r"[\s,]+"+pair+r"[\s,]+"+pair+r"\s*",tip[0].get("points",""))
+        else:
+            sep=r"(?:\s*L\s*|[\s,]+)"
+            m=re.fullmatch(r"\s*M\s*"+pair+sep+pair+sep+pair+r"\s*[Zz]\s*",tip[0].get("d",""))
         if not m:
             raise ValueError("manual review: marker path")
         coords=list(map(float,m.groups()))

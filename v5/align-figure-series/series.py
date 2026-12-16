@@ -224,9 +224,18 @@ def apply(plan, out):
                     check["measured"]=list(actual)
             if min(box[:2])<0 or box[2]>pix[0] or box[3]>pix[1]:
                 raise ValueError("visible content beyond page")
+        if 'origin' in page:
+            for item in hits:
+                if item['id'] in page['origin']['slot_nodes']:
+                    item['node']=page['origin']['slot_nodes'][item['id']]
         record.append(dict(figure=name,objects=hits,pixels=pix,review=review,edges=edges,
                            nodes=page.get("nodes"),**({"legend_circles":page["legend_circles"]} if page.get("legend_circles") else {}),samples=page.get("samples"),ink=box,input_sha256=digest(src),
                            svg_sha256=digest(svg),png_sha256=digest(png)))
+        if 'origin' in page:
+            meta=page['origin']
+            record[-1].update(original_sha256=meta['original_sha256'],original_file=meta['original_file'],
+                              staged_sha256=digest(src),term_changes=meta['term_changes'],
+                              inferred_edges=meta['inferred_edges'],requested_flow=meta['requested_flow'])
     active = {hit["role"] for entry in record for hit in entry["objects"]}
     lib = {k:v for k,v in lib.items() if k in active}
     for role,(kind,data,sha) in assets.items():

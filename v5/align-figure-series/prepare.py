@@ -1,4 +1,5 @@
 """Build a reproducible static series from original SVGs and approved tables."""
+from collections import Counter
 import csv
 import json
 import math
@@ -24,7 +25,7 @@ def write(path, value):
 
 def read_order(job):
     cfg = parse(job)
-    check(set(cfg) <= {'style', 'figures', 'assets', 'terms', 'defaults', 'reuse'}, 'order field')
+    check(set(cfg) <= {'style', 'figures', 'assets', 'terms', 'defaults', 'reuse', 'flow'}, 'order field')
     check(isinstance(cfg['figures'], list) and cfg['figures'], 'empty series')
 
     def source(name, folder=job.parent):
@@ -33,13 +34,31 @@ def read_order(job):
               and p.is_file(), 'use approved inputs or staged files')
         return p
 
-    style = source(cfg['style'])
-    current = parse(style)
-    roles = current['roles'] if set(current) == {'roles'} else current
-    check(isinstance(roles, dict), 'style must map roles to approved attributes')
+    previous = {}
+    roles = {}
+    if 'reuse' in cfg:
+        prev = source(cfg['reuse'])
+        previous = parse(prev)['roles']
+        for role, v in previous.items():
+            if set(v) == {'attrs'}:
+                roles[role] = v
+                continue
+            kind = 'svg' if 'svg' in v else 'png'
+            check(set(v) == {kind, 'sha256'} and v[kind] == v['sha256']+'.'+kind
+                  and re.fullmatch(r'[a-f0-9]{64}',v['sha256']), 'unsupported prior role')
+            file = source(v[kind],prev.parent)
+            check(digest(file)==v['sha256'], 'prior asset changed: '+role)
+            previous[role] = dict(v,path=str(file))
+    if 'style' in cfg:
+        current = parse(source(cfg['style']))
+        fresh = current['roles'] if set(current)=={'roles'} else current
+        for role,v in fresh.items():
+            check(role not in previous or previous[role]==v, 'previous style differs: '+role)
+            roles[role]=v
+    check('style' in cfg or 'reuse' in cfg, 'supply a style or a delivery style to reuse')
     for role, data in roles.items():
-        check(isinstance(data, dict) and set(data) == {'attrs'} and data['attrs'],
-              'provide only fixed style attributes here, bind assets separately')
+        check(isinstance(data,dict) and set(data)=={'attrs'} and data['attrs'],
+              'supply fixed attributes in style, read prior exported roles via reuse')
     table = source(cfg['assets']) if cfg.get('assets') else None
     items = parse(table) if table else []
     check(isinstance(items, list), 'asset map must be a list')
@@ -54,16 +73,23 @@ def read_order(job):
     pages = {}
     for f in cfg['figures']:
         check(set(f) <= {'input', 'name', 'non_nodes', 'bindings', 'edges', 'samples',
-                         'source_sha256', 'nodes', 'keep_text', 'keep_images', 'expected'}, 'unsupported figure field')
+                         'source_sha256', 'nodes', 'keep_text', 'keep_images', 'expected', 'flow'}, 'unsupported figure field')
         name = f['name']
         check(re.fullmatch(r'[\w-]+', name) and name not in pages, 'unique sheet names')
         pages[name] = f
     for r in items:
-        check(set(r) <= {'sheet', 'slot', 'role', 'file', 'sha256'} and
-              {'sheet', 'slot', 'role', 'file'} <= set(r), 'asset columns')
+        check(set(r) <= {'sheet', 'slot', 'role', 'file', 'sha256', 'node'} and
+              {'sheet', 'slot', 'role'} <= set(r), 'asset columns')
     for row in items:
         check(all(isinstance(v,str) and v.strip() for v in row.values()), 'empty material field')
-        row['file'] = str(source(row['file'],table.parent))
+        prior=previous.get(row['role'],{})
+        if 'file' in row:
+            row['file'] = str(source(row['file'],table.parent))
+        else:
+            check('path' in prior,'asset missing without previous approved source')
+            row['file']=prior['path']
+        if 'path' in prior:
+            check(digest(Path(row['file']))==prior['sha256'],'prior approved asset differs')
     check(all(r['sheet'] in pages for r in items + changes), 'table references absent sheet')
     return cfg, source, roles, items, changes, pages
 
@@ -85,13 +111,6 @@ def stage(job, folder):
     cfg, source, roles, assets, changes, pages = read_order(job)
     defaults = cfg.get('defaults', {})
     check(set(defaults) <= {'circle', 'line', 'text'}, 'unsupported style group')
-    previous = {}
-    if cfg.get('reuse'):
-        style = source(cfg['reuse'])
-        previous = parse(style)['roles']
-        for role, rule in previous.items():
-            if 'attrs' in rule:
-                check(roles.get(role) == rule, 'previous style differs: '+role)
     plan = []
     audit = []
     assets_dir = folder / 'assets'
@@ -157,23 +176,42 @@ def stage(job, folder):
         for key in icons:
             check(any(E.QName(k).localname=='href' and v.startswith('data:image/')
                       for k,v in objects['image'][key].attrib.items()), 'cannot keep an empty slot')
+        links = {}
         for a in slots:
+            slot=objects['image'][a['slot']]
+            bound=a.get('node')
+            check(bound is None or bound in coords, 'unrecognized asset node')
+            if not slot.get('transform'):
+                x,y,w,h0=xy(slot,('x','y','width','height'))
+                matches=[k for k,v in coords.items() if math.dist(v,[x+w/2,y+h0/2])<1e-6]
+                check(len(matches)<=1,'ambiguous asset center')
+                if matches:
+                    check(bound is None or bound==matches[0],'slot and node assignment disagree')
+                    bound=matches[0]
+            if bound is not None:
+                links[a['slot']]=bound
             role = a['role']
             path = source(a['file'])
             kind = path.suffix.lower()[1:]
             check(kind in ('svg','png'), 'expected SVG or PNG')
             h = digest(path)
             check(a.get('sha256',h)==h, 'asset hash mismatch')
-            if role in previous:
-                old = previous[role]
-                check(old.get('sha256')==h and digest(source(old[kind],style.parent))==h,
-                      'prior approved asset differs')
             target = assets_dir/(h+'.'+kind)
             rule = {kind:target.relative_to(folder).as_posix(), 'sha256':h}
             check(roles.setdefault(role,rule)==rule, 'role collision: '+role)
             if not target.exists():
                 shutil.copyfile(path,target)
             mapping[a['slot']] = role
+        flow = spec.get('flow',cfg.get('flow'))
+        if flow is not None:
+            check(isinstance(flow,list) and all(isinstance(v,list) and len(v)==2
+                  and all(isinstance(a,str) and a for a in v) and v[0]!=v[1] for v in flow),
+                  'flow requires distinct source and destination roles')
+            expected_flow = Counter(tuple(pair) for pair in flow)
+            actual_flow = Counter((mapping.get(start),mapping.get(end)) for _,start,end in edges)
+            check(actual_flow==expected_flow, 'edge roles or count differ from requested flow')
+        if arrows and 'edges' not in spec and flow is None:
+            print(name,'Check inferred directions against the order before delivery:',edges)
         check(mapping, 'no approved changes in '+name)
         expected = spec.get('expected')
         if expected is not None:
@@ -185,6 +223,9 @@ def stage(job, folder):
         sheet = dict(name=name,input=work.name,map=mapping,expected=expected if expected is not None else mapping,
                      nodes=coords,edges=edges,legend_circles=dots,terms=text,
                      source_sha256=digest(work),samples=spec.get('samples',[]))
+        sheet['origin']=dict(original_file=src.name,original_sha256=sha,
+                             term_changes=edits,slot_nodes=links,requested_flow=flow,
+                             inferred_edges='edges' not in spec and bool(edges))
         plan.append(sheet)
         audit.append(dict(name=name,source_sha256=sha,changes=edits,
                           assets=[dict(a,file=Path(a['file']).name) for a in slots],
