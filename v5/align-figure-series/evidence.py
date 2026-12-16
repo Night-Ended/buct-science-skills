@@ -109,6 +109,13 @@ def xy(e, keys):
     return p
 
 
+def closest(point, nodes):
+    distances = sorted((math.dist(point, pos), key) for key, pos in nodes.items())
+    if len(distances) < 2 or distances[1][0] - distances[0][0] <= 1e-5:
+        raise ValueError("ambiguous arrow endpoint, review manually")
+    return distances[0][1]
+
+
 def validate(t, page):
     if page.get("expected") != page["map"] or not page["map"]:
         raise ValueError("role assignments differ from inventory")
@@ -159,9 +166,8 @@ def validate(t, page):
             for x in [tip,e,*e.iterancestors()]):
             raise ValueError("hidden edge")
         start,end = xy(e,("x1","y1")),xy(e,("x2","y2"))
-        if (a==b or math.dist(start,nodes[a]) >= math.dist(start,nodes[b]) or
-                math.dist(end,nodes[b]) >= math.dist(end,nodes[a])):
-            raise ValueError("wrong arrow direction")
+        if a==b or closest(start,nodes)!=a or closest(end,nodes)!=b:
+            raise ValueError("wrong arrow direction or node assignment")
         evidence.append(dict(edge=key,source=a,target=b,start=start,end=end,marker=marker))
     return evidence
 

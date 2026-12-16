@@ -235,8 +235,22 @@ def apply(plan, out):
             meta=page['origin']
             record[-1].update(original_sha256=meta['original_sha256'],original_file=meta['original_file'],
                               staged_sha256=digest(src),term_changes=meta['term_changes'],
-                              inferred_edges=meta['inferred_edges'],requested_flow=meta['requested_flow'])
+                              inferred_edges=meta['inferred_edges'],requested_flow=meta['requested_flow'],
+                              flow_by=meta.get('flow_by','circle'))
     active = {hit["role"] for entry in record for hit in entry["objects"]}
+    for role in cfg.get("retain",[]):
+        spec = lib[role]
+        if role in active:
+            continue
+        active.add(role)
+        if "attrs" in spec:
+            continue
+        kind = "svg" if "svg" in spec else "png"
+        data = allowed(spec[kind]).read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        if sha != spec["sha256"]:
+            raise ValueError("prior asset differs")
+        assets[role] = (kind,data,sha)
     lib = {k:v for k,v in lib.items() if k in active}
     for role,(kind,data,sha) in assets.items():
         asset=sha+"."+kind

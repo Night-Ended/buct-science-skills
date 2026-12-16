@@ -10,7 +10,7 @@ from pathlib import Path
 from lxml import etree as E
 from contract import digest, parse
 from series import tree, apply
-from evidence import SVG, xy, lookup
+from evidence import SVG, xy, lookup, closest
 
 
 def check(ok, reason):
@@ -40,7 +40,7 @@ def read_order(job):
         prev = source(cfg['reuse'])
         previous = parse(prev)['roles']
         for role, v in previous.items():
-            if set(v) == {'attrs'}:
+            if 'attrs' in v:
                 roles[role] = v
                 continue
             kind = 'svg' if 'svg' in v else 'png'
@@ -57,7 +57,7 @@ def read_order(job):
             roles[role]=v
     check('style' in cfg or 'reuse' in cfg, 'supply a style or a delivery style to reuse')
     for role, data in roles.items():
-        check(isinstance(data,dict) and set(data)=={'attrs'} and data['attrs'],
+        check(isinstance(data,dict) and set(data) in ({'attrs'}, {'attrs','fit'}) and data['attrs'],
               'supply fixed attributes in style, read prior exported roles via reuse')
     table = source(cfg['assets']) if cfg.get('assets') else None
     items = parse(table) if table else []
@@ -73,7 +73,7 @@ def read_order(job):
     pages = {}
     for f in cfg['figures']:
         check(set(f) <= {'input', 'name', 'non_nodes', 'bindings', 'edges', 'samples',
-                         'source_sha256', 'nodes', 'keep_text', 'keep_images', 'expected', 'flow'}, 'unsupported figure field')
+                         'source_sha256', 'nodes', 'keep_text', 'keep_images', 'expected', 'flow', 'flow_by', 'limits'}, 'unsupported figure field')
         name = f['name']
         check(re.fullmatch(r'[\w-]+', name) and name not in pages, 'unique sheet names')
         pages[name] = f
@@ -91,14 +91,7 @@ def read_order(job):
         if 'path' in prior:
             check(digest(Path(row['file']))==prior['sha256'],'prior approved asset differs')
     check(all(r['sheet'] in pages for r in items + changes), 'table references absent sheet')
-    return cfg, source, roles, items, changes, pages
-
-
-def closest(point, nodes):
-    distances = sorted((math.dist(point, pos), key) for key, pos in nodes.items())
-    check(len(distances) >= 2 and distances[1][0] - distances[0][0] > 1e-5,
-          'ambiguous arrow endpoint, specify edges')
-    return distances[0][1]
+    return cfg, source, roles, items, changes, pages, previous
 
 
 def unique(values, allowed):
@@ -108,13 +101,21 @@ def unique(values, allowed):
 
 
 def stage(job, folder):
-    cfg, source, roles, assets, changes, pages = read_order(job)
+    cfg, source, roles, assets, changes, pages, previous = read_order(job)
     defaults = cfg.get('defaults', {})
     check(set(defaults) <= {'circle', 'line', 'text'}, 'unsupported style group')
     plan = []
     audit = []
     assets_dir = folder / 'assets'
     assets_dir.mkdir()
+    for role, saved in previous.items():
+        if 'path' not in saved:
+            continue
+        kind = 'svg' if 'svg' in saved else 'png'
+        target = assets_dir / saved[kind]
+        if not target.exists():
+            shutil.copyfile(saved['path'], target)
+        roles[role] = {kind:target.relative_to(folder).as_posix(), 'sha256':saved['sha256']}
     for name, spec in pages.items():
         src = source(spec['input'])
         sha = digest(src)
@@ -203,12 +204,19 @@ def stage(job, folder):
                 shutil.copyfile(path,target)
             mapping[a['slot']] = role
         flow = spec.get('flow',cfg.get('flow'))
+        by = spec.get('flow_by','circle')
+        check(by in ('circle','asset') and (flow is not None or 'flow_by' not in spec),
+              'use flow_by with flow')
         if flow is not None:
             check(isinstance(flow,list) and all(isinstance(v,list) and len(v)==2
                   and all(isinstance(a,str) and a for a in v) and v[0]!=v[1] for v in flow),
                   'flow requires distinct source and destination roles')
             expected_flow = Counter(tuple(pair) for pair in flow)
-            actual_flow = Counter((mapping.get(start),mapping.get(end)) for _,start,end in edges)
+            meanings = mapping
+            if by == 'asset':
+                check(len(set(links.values())) == len(links), 'ambiguous node icon')
+                meanings = {node:mapping[slot] for slot,node in links.items()}
+            actual_flow = Counter((meanings.get(start),meanings.get(end)) for _,start,end in edges)
             check(actual_flow==expected_flow, 'edge roles or count differ from requested flow')
         if arrows and 'edges' not in spec and flow is None:
             print(name,'Check inferred directions against the order before delivery:',edges)
@@ -222,9 +230,9 @@ def stage(job, folder):
         doc.write(str(work),encoding='utf-8',xml_declaration=True)
         sheet = dict(name=name,input=work.name,map=mapping,expected=expected if expected is not None else mapping,
                      nodes=coords,edges=edges,legend_circles=dots,terms=text,
-                     source_sha256=digest(work),samples=spec.get('samples',[]))
+                     source_sha256=digest(work),limits=spec.get('limits',{}),samples=spec.get('samples',[]))
         sheet['origin']=dict(original_file=src.name,original_sha256=sha,
-                             term_changes=edits,slot_nodes=links,requested_flow=flow,
+                             term_changes=edits,slot_nodes=links,requested_flow=flow,flow_by=by,
                              inferred_edges='edges' not in spec and bool(edges))
         plan.append(sheet)
         audit.append(dict(name=name,source_sha256=sha,changes=edits,
@@ -233,7 +241,7 @@ def stage(job, folder):
                           inferred_edges='edges' not in spec and bool(edges),
                           nodes=coords,legends=dots,edges=edges,text=text,mapping=mapping))
     write(folder/'inventory.json',audit)
-    write(folder/'plan.json',dict(strict=True,roles=roles,figures=plan))
+    write(folder/'plan.json',dict(strict=True,roles=roles,figures=plan,retain=list(previous)))
 
 
 def main():
