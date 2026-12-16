@@ -25,12 +25,17 @@ def match_effect(quote, claim, effect):
         if not scope.strip() or not unit.strip():
             raise ValueError("missing context")
         line = norm(s)
-        parts = [x for x in re.split(r"[;,，。；]", line) if norm(scope) in x]
+        tag = norm(scope)
+        prefix = r"(?<![A-Za-z0-9_])" if tag[0].isascii() and tag[0].isalnum() else ""
+        suffix = r"(?![A-Za-z0-9_])" if tag[-1].isascii() and tag[-1].isalnum() else ""
+        token = re.compile(prefix + re.escape(tag) + suffix)
+        parts = [x for x in re.split(r"[;,，。；]", line) if token.search(x)]
         if len(parts) != 1:
             raise ValueError("ambiguous or missing scope")
+        part = re.sub(r"([+\-])\s+(?=\d)", r"\1", parts[0])
         matches = re.findall(
             r"(?<![\w.+\-])([+\-]?\d+(?:\.\d+)?)\s*" + re.escape(unit) + r"(?![\w/])",
-            parts[0],
+            part,
         )
         if len(matches) != 1 or Decimal(matches[0]) != value:
             raise ValueError("effect, sign or unit mismatch")
