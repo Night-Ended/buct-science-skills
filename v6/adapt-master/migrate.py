@@ -12,7 +12,7 @@ def store(p,obj):
     p.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding="utf-8")
     return p
 
-def run(root,output,adapter=None):
+def run(root,output,adapter=None,citations=None):
     for name in ['result.json','presentation.pptx','presentation.pdf','proof','evidence']:
         require(not (output/name).exists(),"select an unused destination")
     ev=output/'evidence'
@@ -120,7 +120,12 @@ def run(root,output,adapter=None):
                 raise ValueError(f"inspect geometry on p.{slide['number']}: {code}")
         if slide['review'] or slide['edge_words']:
             warnings.append(f"p.{slide['number']}: inspect rendered text and edges in proof/review.json")
-    rows,problems=trace(root,material,src,audit,times)
+    reviews=parse(citations) if citations else None
+    rows,problems,todo=trace(root,material,src,audit,times,reviews)
+    if todo:
+        store(ev/'citation-review.json',todo)
+    if citations:
+        store(ev/'citation-record.json',reviews)
     for row,before,after in zip(rows,original_review['slides'],report['slides'],strict=True):
         row["render"]=dict(preview=f"proof/page-{row['page']:03d}.png",
                            layout_before=before['layout'],layout_after=after['layout'],
@@ -153,5 +158,6 @@ if __name__=="__main__":
     parser.add_argument('--input',type=Path,default=Path('/input'))
     parser.add_argument('--output',type=Path,default=Path('/app/output'))
     parser.add_argument('--order',type=Path,help="reviewed JSON additions, no overrides")
+    parser.add_argument('--citations',type=Path,help="completed evidence records in original order")
     args=parser.parse_args()
-    run(args.input.resolve(),args.output.resolve(),args.order)
+    run(args.input.resolve(),args.output.resolve(),args.order,args.citations)

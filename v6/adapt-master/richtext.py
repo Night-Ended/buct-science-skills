@@ -68,6 +68,8 @@ def inspect_slide(slide):
         check(not ancestor.element.xpath(".//*[@baseline and not(@baseline='0')]"), "layout or master baseline")
     for obj in slide.shapes:
         check(obj.shape_type!=T.GROUP and not obj.rotation, "group or rotation")
+        if obj.element.tag != qn("p:pic"):
+            check(not obj.element.xpath(".//*[@flipH='1' or @flipH='true' or @flipV='1' or @flipV='true']"), "review reflected non-image object")
         if obj.has_table:
             for cell in obj.table.iter_cells():
                 read(cell.text_frame)

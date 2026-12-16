@@ -15,7 +15,14 @@ def inside(root, filename):
     need(root.resolve() in p.parents and p.is_file(),"missing input: "+str(filename))
     return p
 
-def trace(root, material, original, audit, seconds):
+def trace(root, material, original, audit, seconds, reviews=None):
+    # Statements and proof are tied to the actual source. An excerpt only
+    # establishes its location. The user must still judge the interpretation.
+    if reviews is not None:
+        need(isinstance(reviews,list),"expected a list of checked paraphrases")
+    todo=[]
+    checked=iter(reviews or [])
+    deck_sha=digest(original)
     references=[]
     warnings=[]
     pdfs={p.name:p for p in root.rglob("*") if p.is_file() and p.suffix.lower()==".pdf"}
@@ -44,10 +51,26 @@ def trace(root, material, original, audit, seconds):
                 raw=cache[name][n-1]
                 excerpt=text[:ref.start()].rstrip(" [（(").strip()
                 literal=bool(excerpt and compact(excerpt) in compact(raw))
-                if label=='notes' and not literal:
-                    warnings.append(f"p.{i+1}: check paraphrased or missing note evidence at {name} p.{n}")
-                sources.append(f"{label} -> {name} p. {n} ({'literal' if literal else 'location only'})")
-                matches.append(dict(object=label,file=name,page=n,literal=literal,source_sha256=digest(pdfs[name])))
+                match=dict(object=label,file=name,page=n,literal=literal,source_sha256=digest(pdfs[name]))
+                status="literal"
+                if not literal:
+                    status="location only"
+                    item=dict(slide=i+1,object=label,file=name,page=n,statement=text,
+                              source_sha256=match["source_sha256"],deck_sha256=deck_sha)
+                    if reviews is None:
+                        todo.append(dict(item,quote="",assessment=""))
+                        warnings.append(f"p.{i+1} {label}: verify paraphrase against {name} p.{n}")
+                    else:
+                        record=next(checked,None)
+                        need(isinstance(record,dict) and all(type(record.get(k))==type(v) and record[k]==v for k,v in item.items()),
+                             "review must match source, text, position and order")
+                        quote,reason=record.get("quote"),record.get("assessment")
+                        need(isinstance(quote,str) and compact(quote) and compact(quote) in compact(raw),"excerpt not found on cited page")
+                        need(isinstance(reason,str) and reason.strip(),"explain support and limits")
+                        match.update(quote=quote,assessment=reason)
+                        status="review supplied, excerpt located"
+                sources.append(f"{label} -> {name} p. {n} ({status})")
+                matches.append(match)
         if pdfs and not matches:
             warnings.append(f"p.{i+1}: no explicit paper location; manual mapping needed")
         row['citations']=matches
@@ -78,7 +101,8 @@ def trace(root, material, original, audit, seconds):
                                changes=[dict(master=row["master"],layout=row["layout"],theme=row["theme"],
                                              mapping=[{k:v for k,v in o.items() if k in ('source','kind','idx','pt')} for o in row["slots"]])],
                                uncertainty="Original wording retained. Check interpretation and figure context against the cited material."))
-    return references,warnings
+    need(not list(checked),"unused citation reviews")
+    return references,warnings,todo
 
 def check_print(pdf_path, p, config, order):
     defects={}

@@ -156,6 +156,9 @@ def native_chart(slide, dst, src):
     old = src.chart.part
     rel = one(old.rels.values())
     require(not rel.is_external and rel.reltype == RT.PACKAGE, "only embedded data")
+    key = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    require(one(old._element.xpath("./c:externalData")).get(key) == rel.rId,
+            "invalid source workbook relationship")
     book = old.chart_workbook.xlsx_part
     require(book is not None and str(book.partname).endswith(".xlsx"), "missing XLSX")
     native.unpack_chart(old)
@@ -167,16 +170,25 @@ def native_chart(slide, dst, src):
         old.blob,
     )
     clone.chart_workbook.xlsx_part = EmbeddedXlsxPart.new(book.blob, package)
-    (ext,)=clone._element.xpath('./c:externalData')
-    key='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'
-    require(ext.get(key)==rel.rId, "chart workbook relationship mismatch")
-    ext.set(key, one(clone.rels.values()).rId)
+    ext = one(clone._element.xpath("./c:externalData"))
+    require(ext.get(key) == one(clone.rels.values()).rId,
+            "invalid output workbook relationship")
     rid = slide.part.relate_to(clone, RT.CHART)
     frame = CT_GraphicalObjectFrame.new_chart_graphicFrame(
         dst.shape_id, src.name, rid, dst.left, dst.top, dst.width, dst.height
     )
     dst._replace_placeholder_with(frame)
     return hashlib.sha256(book.blob).hexdigest()
+
+
+def picture_flips(shape):
+    nodes = shape.element.xpath("./p:spPr/a:xfrm")
+    if not nodes:
+        return {}
+    node = one(nodes)
+    flips = {k: node.get(k) for k in ("flipH", "flipV") if node.get(k) is not None}
+    require(all(v in ("1", "0", "true", "false") for v in flips.values()), "invalid reflection")
+    return flips
 
 
 def picture(slide, dst, src):
@@ -187,6 +199,9 @@ def picture(slide, dst, src):
         ),
         "review crop/rotation",
     )
+    require(not src.element.xpath("./p:blipFill/a:blip/*[not(self::a:extLst)]|./p:blipFill/a:tile|./p:spPr/a:prstGeom[@prst!='rect']|./p:spPr/a:custGeom"),
+            "review image effect, tile or mask")
+    flips = picture_flips(src)
     w, h = src.image.size
     scale = min(dst.width / w, dst.height / h)
     W, H = int(w * scale), int(h * scale)
@@ -197,6 +212,8 @@ def picture(slide, dst, src):
         W,
         H,
     )
+    for k, v in flips.items():
+        one(pic.element.xpath("./p:spPr/a:xfrm")).set(k, v)
     dst._replace_placeholder_with(pic.element)
     return hashlib.sha256(src.image.blob).hexdigest()
 
@@ -276,6 +293,7 @@ def compose(template, plan, out):
                 info["table"] = native.table(slide, dst, src, spec.get("pt"))
             elif kind == "picture":
                 info["image"] = picture(slide, dst, src)
+                info["flips"] = picture_flips(src)
             else:
                 if src is not None:
                     require(src.has_text_frame, "expected a text shape")
@@ -336,6 +354,7 @@ def compose(template, plan, out):
                 if "runs" in o:
                     require(richtext.read(ph.text_frame) == o["runs"], "scientific run readback")
             if "image" in o:
+                require(picture_flips(ph) == o["flips"], "image orientation")
                 require(
                     hashlib.sha256(ph.image.blob).hexdigest() == o["image"],
                     "image readback",
