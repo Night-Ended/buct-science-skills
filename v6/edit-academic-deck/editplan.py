@@ -9,7 +9,7 @@ def single(seq,why):
     need(len(items)==1,why)
     return items[0]
 
-def correction(src,order,path):
+def correction(src,order,path,article_axis=None):
     with path.open(encoding='utf-8-sig',newline='') as f:
         fact=single(csv.DictReader(f),'one signed correction required')
     name,cond,old,new,unit=[fact[k] for k in ('series','setting','old','new','unit')]
@@ -28,6 +28,14 @@ def correction(src,order,path):
     need(all(x in task for x in ('title','table','chart','caption','notes')) and ('workbook' in task or 'embedded source' in task),'check authorized object types')
     slide=src.slides[page-1]
     need(slide.has_notes_slide and slide.shapes.title is not None,'missing notes or title')
+    graph=single((x for x in slide.shapes if x.has_chart),'chart ambiguous')
+    chart=graph.chart
+    data=unpack_chart(chart.part)
+    conditions={str(value) for group in data for value in group['cat']['values']}
+    need(cond in conditions and all(x.strip() for x in conditions),'missing category')
+    if article_axis is not None:
+        units=re.findall(r'[(（]([^()（）]+)[)）]',article_axis)
+        need(units==[unit],'paper and correction units disagree')
     other=[s.name for x in slide.shapes if x.has_chart for s in x.chart.series if s.name!=name]
     token=lambda text,v:bool(re.search(r'(?<![\w-])'+re.escape(v)+r'(?![\w-])',text,re.I))
     changes=[]
@@ -40,6 +48,10 @@ def correction(src,order,path):
                 pre=re.split(r'(?<!\d)\.\s+|(?<=\w)\.\s+(?=[A-Z])|[;。；\n]',para.text[:m.start()])[-1]
                 if not token(pre,name):continue
                 need(not any(token(pre,x) for x in other),'multiple channels within one clause')
+                tail=re.split(r'(?<!\d)\.\s+|(?<=\w)\.\s+(?=[A-Z])|[;。；\n]',para.text[m.end():],maxsplit=1)[0]
+                clause=pre+' '+tail
+                need(not any(token(clause,c) for c in conditions if c!=cond),
+                     'conflicting category in '+role)
                 if role!='notes' and not token(pre,cond):continue
                 if role=='caption' and not re.search(r'\bfig(?:ure)?\b|图',para.text,re.I):continue
                 allowed.append(dict(paragraph=ix,start=m.start()))
@@ -59,8 +71,6 @@ def correction(src,order,path):
     ri=single((j for j,v in enumerate(grid[1:],1) if v[0]==name),'table series')
     need(grid[ri][1]==old,'wrong table value')
     add(kind='cell',shape=tab.shape_id,cell=[ri,1],paragraph=0)
-    graph=single((x for x in slide.shapes if x.has_chart),'chart ambiguous')
-    chart=graph.chart;data=unpack_chart(chart.part)
     axis=chart.value_axis
     need(axis.has_title and re.search(r'(?<!\w)'+re.escape(unit)+r'(?!\w)',axis.axis_title.text_frame.text),'axis unit')
     need(not chart._chartSpace.xpath('.//c:dLbl/c:tx|.//c:trendline|.//c:errBars|.//*[local-name()="datalabelsRange"]'),'custom labels, fits or errors')

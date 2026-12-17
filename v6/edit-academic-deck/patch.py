@@ -111,6 +111,13 @@ def edit(src, changes, out):
     ids = one(xp(pkg.xml(PRES), "./p:sldIdLst"))
     pages = [pkg.target(PRES, "slide", i.get(RID)) for i in ids]
     count = len(pages)
+    need(len(set(pages)) == count, "shared slide part")
+    note_parts = []
+    for path in pages:
+        key = str(Path(path).parent / "_rels" / (Path(path).name + ".rels"))
+        if key in pkg.files and any(r.get("Type", "").endswith("/notesSlide") for r in pkg.xml(key)):
+            note_parts.append(pkg.target(path, "notesSlide"))
+    need(len(note_parts) == len(set(note_parts)), "shared notes part")
     order = cfg.get("order", list(range(1, count + 1)))
     need(
         all(type(i) is int for i in order)

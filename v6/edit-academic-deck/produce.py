@@ -7,7 +7,7 @@ from bindings import need,unpack_chart
 from research import article,verify_chart,add_page,compact
 from editplan import correction
 from opc import Package
-import json,shutil,deck,patch,sys
+import json,shutil,deck,patch,sys,re
 
 def save(path,obj):
     path.write_text(json.dumps(obj,indent=2,ensure_ascii=False))
@@ -55,6 +55,8 @@ def run(I,O):
         need(all(x in w['instruction'].lower() for x in ('method','result','limitation')),'verify intended outline')
     if mode!='create':
         start=path(w['starting']);src=Presentation(start)
+        if 'source_sha256' in w:
+            need(w['source_sha256']==digest(start),'work order source digest mismatch')
         need(n==len(src.slides)+int(mode=='mixed'),'verify append count')
         need(not src._element.xpath('.//*[local-name()="sectionLst"]|.//*[local-name()="custShowLst"]'),'manual order review')
         need(all(s.element.get('show','1') not in ('0','false') for s in src.slides),'review hidden slides')
@@ -69,9 +71,12 @@ def run(I,O):
                 need(type(line) is int and line>0 and name.endswith(('.csv','.txt','.md')),'evidence line')
                 raw=path(name).read_text(encoding='utf-8-sig').splitlines()[line-1]
                 need(raw==item['quote'] and c['after'] and c['after'] in raw,'evidence mismatch')
+                spans=list(re.finditer(re.escape(c['after']),raw))
+                need(len(spans)==1,'missing or ambiguous replacement in evidence')
+                patch.numeric_span(raw,*spans[0].span())
                 sources.setdefault(c['page'],[]).append(f'{name} line {line}')
         else:
-            changes=correction(src,w,path(mat.get('errata',paper)))
+            changes=correction(src,w,path(mat.get('errata',paper)),info['axis'] if info else None)
         for key in ('edit_pages','protected_shapes','authorized_shapes','frozen'):
             if key in w:
                 ids=w[key]
@@ -79,7 +84,8 @@ def run(I,O):
                      and len(ids)==len(set(ids)),'expected distinct positive IDs in '+key)
         for change in changes:
             if change.get('kind')=='notes':
-                need('shape' not in change and w.get('protect_notes',False) is False,
+                need('shape' not in change and w.get('protect_notes',False) is False and
+                     w.get('allow_notes',True) is True,
                      'notes must be authorized separately from slide objects')
                 if 'authorized_shapes' in w:
                     need(w.get('allow_notes') is True,'add allow_notes only when explicitly authorized')
@@ -138,6 +144,8 @@ def run(I,O):
         if layout_names:
             need(slide.slide_layout.name==layout_names[j-1],'unexpected layout on page '+str(j))
         need(meta['notes']==m['notes'] and meta['pdf_text'] and compact(w.get('brand','')) in compact(meta['pdf_text']),'missing notes or brand')
+        if j<=len(before) and not any(c.get('kind')=='notes' for c in m['changes']):
+            need(meta['notes']==before[j-1]['notes'],'unauthorized note change on slide '+str(j))
         if j<=len(before) and not m['changes']:
             need(meta['raster_sha256']==before[j-1]['raster_sha256'],'untouched slide changed')
         if meta['review'] or meta['edge_words']:
