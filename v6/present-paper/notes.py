@@ -13,6 +13,20 @@ def check(ok, why):
     if not ok:
         raise ValueError("notes: " + why)
 
+def check_units(text, sources, where):
+    # Direct surface measurements only. Do not infer or convert unspecified units.
+    number=r"(?<![0-9.+\-])([+\-]?\d+(?:[.,，]\d+)*)"
+    unit=r"(%|‰|°[CF]|[fpnuµμmcdkMGT]?(?:K|g|m|s|V|W|A|N|Pa|J|Hz|mol|L|l|F|C|Bq|Sv|eV)|min|h)"
+    boundary=r"(?![A-Za-z0-9_/²³^·])"
+    def measures(s):
+        s=re.sub(r"([+\-])\s+(?=\d)",r"\1",s.replace("−","-"))
+        return set(re.findall(number+r"\s*"+unit+boundary,s))
+    hits=measures(text)
+    if hits:
+        available=set().union(*(measures(x) for x in sources))
+        check(hits<=available,where+" number and unit need a joint reference")
+
+
 def verify(slide, blocks):
     from paper import literal
     text = slide.get("notes", "")
@@ -52,6 +66,7 @@ def verify(slide, blocks):
         check(type(reason) is str and (direct or reason.strip()),where+" paraphrase needs rationale")
         for token in re.findall(r"[+\-]?\d+(?:[.,，]\d+)*",span.replace("−","-")):
             check(any(literal(token,v["quote"]) for v in sources),where+" ungrounded number")
+        check_units(span,[v["quote"] for v in sources],where)
         verified.append(dict(span=span,start=start,end=cursor,refs=sources,reason=reason,manual_semantics=not direct))
     check(not text[cursor:].strip(),f"page {num} uncovered ending at {cursor}")
     return dict(page=num,status="mapped",entries=verified)

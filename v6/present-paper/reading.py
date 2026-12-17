@@ -42,11 +42,18 @@ def select(pdf,blocks,order):
     require(2<=len(setup)<=4 and 2<=len(findings)<=4 and 1<=len(qualifier)<=2 and 1<=len(boundary)<=3,'inspect section lengths')
     headers=[keys[keys.index(k)+1] for k in (head,continued)]
     columns=re.split(r'\s{2,}',text[headers[0]])
-    require(value(headers[0])==value(headers[1]) and len(columns)==4 and '95%' in columns[3],'continued headings or confidence level')
+    percent=r'[+\-]?(?:\d+(?:[.,]\d+)?|\.\d+)\s*[%％]'
+    require(value(headers[0])==value(headers[1]) and len(columns)==4 and
+            re.fullmatch(r'(?i)95\s*[%％]\s*(?:CI|confidence intervals?|置信区间)',columns[3]),'continued headings or confidence level')
+    stated=re.findall(percent,value(caption))
+    require(not stated or all(re.fullmatch(r'95\s*[%％]',v) for v in stated),'figure confidence level vs table')
     m=re.search(r'[(（]([^()（）]+)[)）]',columns[2])
     require(m,'table unit')
-    unit=m[1]
-    direction=one((k for k in setup if (' minus ' in value(k).casefold() or '减' in value(k)) and unit in value(k)),'verify contrast order and units')
+    unit=m[1].strip()
+    require(unit and columns[2].rstrip().endswith(('('+unit+')','（'+unit+'）')),'check unit heading')
+    unit_end=r'(?=\s*(?:$|[.,;:。；，、)）](?!\w)))'
+    measured=r'(?<![A-Za-z0-9_./])'+re.escape(unit)+unit_end
+    direction=one((k for k in setup if (' minus ' in value(k).casefold() or '减' in value(k)) and re.search(measured,value(k))),'verify contrast order and units')
     number=r'[+-]?\d+(?:\.\d+)?'
     pattern=re.compile(r'(.+?)\s+(\d+)\s+('+number+r')\s+\[('+number+r'),\s*('+number+r')\]')
     rows=[]
@@ -72,8 +79,8 @@ def select(pdf,blocks,order):
     require(abs(mean-D(primary['estimate']))<=slack,'check weighting, denominators and rounded group means')
     evidence=' '.join(value(k) for k in findings)
     for j,row in enumerate(rows):
-        expected=re.escape(row['group'])+r'\s+(?:averaged|mean|difference|平均|差值)\s*('+number+r')\s*'+re.escape(unit)+r'(?!\w)'
-        hits=re.findall(expected,evidence,flags=re.I)
+        expected=r'(?<![A-Za-z0-9_])'+re.escape(row['group'])+r'\s+(?i:averaged|mean|difference|平均|差值)\s*('+number+r')\s*'+re.escape(unit)+unit_end
+        hits=re.findall(expected,evidence)
         require(len(hits)==1 and D(hits[0])==D(row['estimate']),'primary statement' if not j else 'stratum statement mismatch')
     require(primary['group'] in value(findings[0]),'identify main statement')
     uncertain=[row for row in rows if D(row['low'])<=0<=D(row['high'])]
@@ -87,7 +94,8 @@ def select(pdf,blocks,order):
         require(pg.rect.contains(clip) and clip.width*clip.height<.95*pg.rect.width*pg.rect.height,'check full figure area')
     require(all(sum(value(k)==r['group']+' '+r['estimate'] for k in figure)==1 for r in rows),'figure labels vs estimates')
     axis=one((k for k in figure if '('+unit+')' in value(k)),'figure unit')
-    require(value(axis).split(' (')[0].casefold() in value(direction).casefold(),'swapped difference')
+    contrast,separator,suffix=value(axis).partition(' (')
+    require(contrast and separator and suffix==unit+')' and contrast.casefold() in value(direction).casefold(),'swapped difference')
     geometry=plot_geometry(rows,shapes,figure,blocks,value)
     def cite(k):return dict(block=k,quote=text[k],page=page(k))
     table_keys=[x['key'] for x in rows]

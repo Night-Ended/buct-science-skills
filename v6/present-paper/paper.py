@@ -121,7 +121,7 @@ def validate(doc, blocks):
     require(type(doc["count"]) is int and len(pages) == doc["count"] > 0, "page count")
     total = 0
     for i, s in enumerate(pages, 1):
-        require(s["page"] == i, "page order")
+        require(type(s["page"]) is int and s["page"] == i, "page order")
         t = s["seconds"]
         require(
             type(t) in (int, float) and math.isfinite(t) and t > 0, "positive seconds"
@@ -129,6 +129,9 @@ def validate(doc, blocks):
         total += t
         require(s["claims"] or s.get("nonclaim_reason", "").strip(), "empty evidence")
         for c in s["claims"]:
+            require("verbatim_block" not in c, "unresolved block selector needs paper_sha256")
+            require("page" not in c or (type(c["page"]) is int and
+                    c["page"] == blocks[c["block"]]["page"]), "wrong physical claim page")
             text = c["claim"]
             quote = c["quote"]
             require(
@@ -197,6 +200,7 @@ def validate(doc, blocks):
             print(f"NOTE SOURCES PENDING on slide {i}. No oral citations assigned.", file=sys.stderr)
             require(not doc.get("require_note_sources"), f"page {i} missing note sources")
         for label in (s.get("title", ""),) if checked["status"]=="mapped" else (s.get("title", ""), s.get("notes", "")):
+            notes.check_units(label,evidence,"title or notes")
             for token in re.findall(r"[+\-]?\d+(?:[.,，]\d+)*", norm(label)):
                 require(
                     any(literal(token, v) for v in evidence),

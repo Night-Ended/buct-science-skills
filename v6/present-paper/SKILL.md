@@ -69,7 +69,7 @@ python "$S/talk.py" paper.pdf template.pptx plan.json build
 
 ## 讲稿定位
 
-先按口述顺序把 notes 分成连续的 span，分别列出 note_sources。每项 refs 必须指定实际 block 和完整原文 quote，允许显式给出物理 page。多依据逐一列出，非原句还要给 reason 说明依据与推论的关系。逐句看原页，特别注意否定、分母和单位。数字在对应引文中逐项核对。脚本不做语义蕴涵判断，不得自动匹配近似段落。没有依据就保留缺口、修改讲稿或转人工核验。
+先按口述顺序把 notes 分成连续的 span，分别列出 note_sources。每项 refs 必须指定实际 block 和完整原文 quote，允许显式给出物理 page。多依据逐一列出，非原句还要给 reason 说明依据与推论的关系。逐句看原页，特别注意否定、分母和单位。数字在对应引文中逐项核对。为常见简单单位另查数值和单位是否成对出现，如 K 和 mK 不能互换。复合量纲、无单位数、区间归属、正负号与分组仍要对照原文。脚本不做语义蕴涵判断，不得自动匹配近似段落。没有依据就保留缺口、修改讲稿或转人工核验。
 
 旧计划缺 note_sources 时仍可预览，map.json 将列出 missing_note_pages 和 partial，不得据此宣告完成。将 require_note_sources 设为 true 可在缺项时停止。已填清单中有漏句、错页、改字或伪引会停止。保留 map.json 的坐标、区间和文档摘要。若工单 sources 为字符串数组，把每页 note_labels 按原序追加到该页原有 sources，保留正文与图表出处。生成最终合同后运行 `python "$S/notes.py" paper.pdf plan.json presentation.pptx /app/output/result.json`，它会重新提取原文，核对真实备注和合同。若工单使用其他嵌套结构，按题面保留字段，另存同义审计副本后交叉检查。
 
