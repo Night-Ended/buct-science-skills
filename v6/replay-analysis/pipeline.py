@@ -51,8 +51,12 @@ def _groups(rows):
     kinds = {type(r["group"]) for r in rows}
     if len(kinds) != 1 or not kinds <= {str, int}:
         raise ValueError("require group labels of one type, integer or text")
+    displayed = {}
     for row in rows:
-        _text(str(row["group"]))
+        raw = _text(str(row["group"]))
+        key = " ".join(raw.split())
+        if displayed.setdefault(key, raw) != raw:
+            raise ValueError("ambiguous group labels after whitespace rendering")
 
 
 def _metric(plan):
@@ -158,6 +162,11 @@ def verify_plot(stats, d, metric=None, unit=None):
         im.load()
         if im.width != 1800:
             return False
+        import numpy as np
+        # Read the opaque cores of the teal diamonds from the rendered PNG.
+        width, height = im.size
+        pixels = np.asarray(im.convert("RGB"))
+        ys, xs = np.nonzero(np.all(pixels == [19, 110, 118], axis=2))
     svg = ET.parse(d/"means.svg")
     def text_at(gid):
         nodes = svg.findall(f".//{{*}}g[@id='{gid}']//{{*}}text")
@@ -184,7 +193,20 @@ def verify_plot(stats, d, metric=None, unit=None):
     x0, y0, w, h = obj["box"]
     lo, hi = obj["xlim"]
     means = [r["mean"] for r in valid]
+    if not means or abs(obj["size"][1] * 300/72 - height) > 1:
+        return False
+    step = h * height / len(means)
+    row = np.floor(((ys+.5) - height*(1-y0-h))/step).astype(int)
+    if np.any((row < 0) | (row >= len(means))):
+        return False
     for i, expected in enumerate(means):
+        center_x = width * (x0+w*(expected-lo)/(hi-lo))
+        center_y = height * (1-y0-h) + (i+.5)*step
+        mask = row == i
+        if (mask.sum() < 20 or abs((xs[mask]+.5).mean()-center_x) > 2 or
+                abs((ys[mask]+.5).mean()-center_y) > 2 or
+                np.max(abs(xs[mask]+.5-center_x)) > 24 or np.max(abs(ys[mask]+.5-center_y)) > 24):
+            return False
         mark = svg.find(f".//{{*}}g[@id='mean{i}']//{{*}}use")
         x = (float(mark.get("x")) / obj["size"][0] - x0)/w
         y = (1-float(mark.get("y")) / obj["size"][1] - y0)/h
@@ -220,6 +242,11 @@ def render(stats, plan):
 def read_report(text, stats, plan=None):
     if plan is not None and not text.startswith(_heading(plan)+"\n"):
         return False
+    n = sum(r["n"] for r in stats)
+    missing = sum(r["missing"] for r in stats)
+    total = f"{n} measured observations, {missing} missing."
+    if plan is not None and text.splitlines().count(f"Basis — {label(plan['basis'])}. {total}") != 1:
+        return False
     rows = [x.split("|")[1:-1] for x in text.splitlines() if x.startswith("| ")][1:]
     if len(rows) != len(stats):
         return False
@@ -249,6 +276,15 @@ def execute(plan_file, source, out):
     if any(source not in f.parents for f in files.values()):
         raise ValueError("source outside input")
 
+    references = plan.get("reference_files", [])
+    if not isinstance(references, list) or any(
+            not isinstance(v, str) or not v.strip() or Path(v).is_absolute()
+            for v in references):
+        raise ValueError("require a list of relative reference files")
+    evidence = [(source / v).resolve() for v in references]
+    if any(source not in p.parents or not p.is_file() or not p.stat().st_size for p in evidence):
+        raise ValueError("missing, empty or outside reference file")
+
     def ingest(d):
         for k, required in roles.items():
             spec = plan[k]
@@ -264,11 +300,16 @@ def execute(plan_file, source, out):
                 return False
         return True
     paths = [Path(__file__).with_name(k+".py") for k in ("source","contract","chain")]
-    a = run.step("ingest", [plan_file, *files.values(), *paths], ingest, aligned)
+    a = run.step("ingest", [plan_file, *files.values(), *paths, *evidence], ingest, aligned)
     facts, dim = a/"fact.json", a/"lookup.json"
 
     def clean(d):
-        rows, qc = left_lookup(parse(facts)["mapped"], parse(dim)["mapped"], ["key"], ["group"])
+        observations = parse(facts)["mapped"]
+        categories = parse(dim)["mapped"]
+        if len({type(r["id"]) for r in observations}) != 1:
+            raise ValueError("observation id type differs across rows")
+        _groups(categories)
+        rows, qc = left_lookup(observations, categories, ["key"], ["group"])
         _groups(rows)
         seen, missing = set(), []
         for ix, r in enumerate(rows, 1):
