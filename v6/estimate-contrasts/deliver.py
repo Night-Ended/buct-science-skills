@@ -2,6 +2,7 @@
 from collections import Counter,defaultdict
 from importlib.metadata import version
 from pathlib import Path
+from fractions import Fraction
 import math,statistics,warnings
 import numpy as np
 from scipy import stats
@@ -16,14 +17,18 @@ def describe_sample(x):
 def inspect_sample(x, precision=0.):
     d=dict(n=len(x),normality_p=None,outliers=[],leave_one_out_mean=None)
     if len(x)>1:
-        total=math.fsum(x)
-        means=[(total-v)/(len(x)-1) for v in x]
+        exact=[Fraction(v) for v in x]
+        total=sum(exact)
+        means=[float((total-v)/(len(x)-1)) for v in exact]
         d['leave_one_out_mean']=[min(means),max(means)]
     # A tiny floating-point spread after subtraction cannot support a
     # distributional diagnosis. Keep the observations and deletion range.
     if len(x)>1 and statistics.stdev(x)<=4*precision:
         d['resolution_limited']=True
         return d
+    x=[v-x[0] for v in x]
+    if not all(map(math.isfinite,x)):
+        raise ValueError("rescale before diagnostics")
     if len(x)>=4:
         low,high=np.quantile(x,[.25,.75])
         d['outliers']=[i+1 for i,v in enumerate(x) if v<low-1.5*(high-low) or v>high+1.5*(high-low)]
@@ -41,7 +46,7 @@ def diagnostics(x,y,paired):
     if min(len(x),len(y))>=2:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore',RuntimeWarning)
-            v=float(stats.levene(x,y,center='median').pvalue)
+            v=float(stats.levene([v-x[0] for v in x],[v-y[0] for v in y],center='median').pvalue)
             if math.isfinite(v):z['levene_p']=v
     return z
 

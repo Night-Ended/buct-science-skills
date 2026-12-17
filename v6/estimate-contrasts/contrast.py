@@ -2,6 +2,7 @@
 import math
 import re
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from source import missing_test
 import statistics
 import itertools
@@ -66,7 +67,11 @@ def contrast(a, b, paired=False, alpha=0.05):
         unresolved = diff["sd"] <= 4 * precision
         scale, denom = diff["sd"], "SD of paired differences"
     else:
-        delta = aa["mean"] - bb["mean"]
+        # Round once, after subtraction. Raw inputs have already been converted
+        # to binary64. The separately reported means may each be rounded.
+        def exact_mean(values):
+            return sum(map(Fraction.from_float, values.tolist()), Fraction()) / len(values)
+        delta = float(exact_mean(a) - exact_mean(b))
         sa, sb = [x["sd"] / math.sqrt(x["n"]) for x in (aa, bb)]
         se = math.hypot(sa, sb)
         df = 1 / ((sa/se)**4/(len(a)-1) + (sb/se)**4/(len(b)-1)) if se else None
@@ -91,7 +96,7 @@ def contrast(a, b, paired=False, alpha=0.05):
              standardized=delta/scale)
     # Reference on the same stable moments; independently test raw samples in validation.
     ref = stats.ttest_1samp(a-b, 0) if paired else stats.ttest_ind_from_stats(
-        aa["mean"], aa["sd"], len(a), bb["mean"], bb["sd"], len(b), equal_var=False)
+        delta, aa["sd"], len(a), 0., bb["sd"], len(b), equal_var=False)
     if not np.isclose(ref.pvalue, r["p"], rtol=1e-8, atol=1e-14):
         raise ArithmeticError("disagreement with SciPy; inspect precision")
     return r

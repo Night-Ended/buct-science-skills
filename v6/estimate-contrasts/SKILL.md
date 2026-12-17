@@ -31,6 +31,7 @@ python "$S/contract.py"
 例中 obs.csv 表头 id,visit,x，依次四行为 01,start,1 和 01,end,3 及 02,start,2 和 02,end,3。dictionary.md 明示每份试件一对、单位 mm。示意差值为 1.5 mm，两对样本不宜外推。读取 SQLite 时 source 增加只读 sql、params 和唯一定位列 locator。CSV 以含表头的逻辑记录号定位，SQL 按稳定排序输出。只接受 ASCII 十进制及科学计数法，不把带下划线或全角数字默认为数字。仅当工单允许隔离非法值和缺测时采用。组内键必须唯一，独立组的键不能重叠。technical replicate 或交叉设计须另定分析单位。
 
 - independent 做预定 Welch，对 paired 按联合键取交集。追踪未配对、非法值和缺测。按差值或两组分别查分布，离群只标记。诊断含 Shapiro–Wilk、独立组中位数中心 Levene、四分位距和逐一删值敏感性，不按诊断临时改变问题。配对差的标准差不超过输入数最大浮点间距的四倍时，暂停形状和离群诊断，保留逐一删除范围。空组或无法估计时交付 partial，原始结果和整族行保留，调整值全部留空。
+- 大基准上的小差异须先核对输入精度。独立组均差按可表示的浮点观测精确相减后才舍入，不可用两个已显示的均值反推。浮点转换已经丢失的测量差异无法恢复，须先依原始十进制记录统一换算或减去有记录的共同基准。
 - 核对 analysis.json、trace.json、report.md、provenance.json 和 plan.json。照 replay.txt 用 replay/ 的代码从同一原件复算。结果遵循实际 output_contract，可映射 case_id、status、result、sources、exceptions、uncertainty、change_log 和已生成文件。顶层 aliases 可将同义合同字段映到对应值。遇未覆盖的输出、输入不符或键冲突，查 failure.json，按工单列缺口并在新目录修订。
 
 ## 执行
