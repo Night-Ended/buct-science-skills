@@ -50,7 +50,13 @@ def correction(src,order,path,article_axis=None):
                 need(not any(token(pre,x) for x in other),'multiple channels within one clause')
                 tail=re.split(r'(?<!\d)\.\s+|(?<=\w)\.\s+(?=[A-Z])|[;。；\n]',para.text[m.end():],maxsplit=1)[0]
                 clause=pre+' '+tail
-                need(not any(token(clause,c) for c in conditions if c!=cond),
+                def names_condition(label):
+                    return re.search(r"(?<!\w)"+re.escape(label)+r"(?!\w)",clause,re.I)
+                if role=='notes' and not names_condition(cond):
+                    # Ellipsis is safe only for a plain reading with no modifiers.
+                    need(re.fullmatch(re.escape(name)+r'\s+measured',pre.strip(),re.I)
+                         and not tail.strip(' \t.'),'qualify the notes with the intended condition')
+                need(not any(names_condition(c) for c in conditions if c!=cond),
                      'conflicting category in '+role)
                 if role!='notes' and not token(pre,cond):continue
                 if role=='caption' and not re.search(r'\bfig(?:ure)?\b|图',para.text,re.I):continue

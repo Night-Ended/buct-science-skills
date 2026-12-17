@@ -21,8 +21,8 @@ python "$S/contract.py" check
 
 按工单声明 mode、count、seconds、durations、template 和可见母版标识 brand。文件路径相对输入根目录。以下条件不符，转下面的逐项操作。未经明确授权不得补写参数、删模板样页、跨页联动或调整顺序。
 
-- create 适合有正文层、短段落和 Methods、Results、Limitations 等独立小节标题的三页工单。material.json 中 primary 为论文，data 为对应宽表 CSV，正文表头含单位，数据表第一列是类别。需明确英文要求 method、result、limitation，样页删除需 replace_template_demo 为 true。按原文抽取，核对表中逐行文字与点值，制作可编辑原生图及讲稿。逐页检查提取的句子、行号、方向与适用范围。
-- mixed 从 starting 指定的原件开始。只处理单页单项仪器勘误并按明确英文要求 append 和 limitation 在原始主题后追加一页局限。edit 也可只改原件。edit_pages 指授权页，frozen 指锁页，protected_shapes 或 authorized_shapes 限定当页的对象 ID。需要在工单中明确更改标题、图、底表、表格、图注与讲稿。errata 或 edit 模式的 primary 指向授权 CSV，字段为 log,series,setting,old,new,unit,authority。仅适用单条 signed correction、分类图、两列表、唯一明确的条件与单位。脚本不认证签发人，必须先核资料授权。
+- create 适合有正文层、短段落和 Methods、Results、Limitations 等独立小节标题的三页工单。material.json 中 primary 为论文，data 为对应宽表 CSV，正文表头含单位，数据表第一列是类别。需明确英文要求 method、result、limitation，样页删除需 replace_template_demo 为 true。按原文抽取，每个测量值后应有明确单位，合并标单位的句子另核。检查表中逐行文字与点值，制作可编辑原生图及讲稿。逐页检查提取的句子、行号、方向与适用范围。
+- mixed 从 starting 指定的原件开始。只处理单页单项仪器勘误并按明确英文要求 append 和 limitation 在原始主题后追加一页局限。edit 也可只改原件。edit_pages 指授权页，frozen 指锁页，protected_shapes 或 authorized_shapes 限定当页的对象 ID。需要在工单中明确更改标题、图、底表、表格、图注与讲稿。errata 或 edit 模式的 primary 指向授权 CSV，字段为 log,series,setting,old,new,unit,authority。仅适用单条 signed correction、分类图、两列表、唯一明确的条件与单位。备注须写清对应工况。只有无其他修饰的简单测量句允许省略已锁定的工况。脚本不认证签发人，必须先核资料授权。
 - 普通 edit 可在工单内给 changes、edit_pages、source_sha256，逐条附 evidence，含 file、从 1 起算的 line、原文 quote，限文本、备注和表格。需自行核定引文与改动是否对应。更复杂的图表或多轮编辑，用下列底层工具。显式计划和人工判读单独留记录。
 
 默认在 /app/output 交付 presentation.pptx、presentation.pdf、proof 和七字段 result.json。核对 evidence 的原文、变更和图表引用。相同目录不可重复执行。可用 produce.py 输入目录 输出目录 在独立副本运行。若遇不支持的工单、复杂数据或冲突，保留检查结果并转人工。未完成核验的交付列出例外。

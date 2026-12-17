@@ -51,7 +51,11 @@ def check_results(rows,table,axis):
     # Numeric statements naming a category and series must agree in reading order.
     for r in rows:
         text=r['quote']
-        numbers=re.findall(r'(?<![a-zA-Z0-9])[+−-]?\d+(?:\.\d+)?',text)
+        values=list(re.finditer(r'(?<![a-zA-Z0-9])[+−-]?\d+(?:\.\d+)?',text))
+        numbers=[m.group() for m in values]
+        for val in values:
+            need(re.match(r'\s*'+re.escape(unit[1])+r'(?=$|[ \t,;:!?。，、；：!?）)]|\.(?:\s|$))',text[val.end():]),
+                 'check unit of each reported value')
         if not numbers:continue
         categories=[line for line in table[1:] if re.search(r'(?<!\w)'+re.escape(line[0])+r'(?!\w)',text,re.I)]
         names=sorted((text.index(label),j) for j,label in enumerate(table[0][1:],1) if label in text)
