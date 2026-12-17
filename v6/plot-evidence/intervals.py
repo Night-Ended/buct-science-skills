@@ -108,8 +108,8 @@ def verify_svg(out):
     root = ET.parse(out / "figure.svg").getroot()
     nodes = {n.get("id"): n for n in root.iter() if n.get("id")}
     meta = parse(out / "layout.json")
-    for index, key in [(1, "xlabel"), (2, "ylabel")]:
-        labels = nodes[f"matplotlib.axis_{index}"].findall("./{*}g/{*}text")
+    for key in ("xlabel", "ylabel"):
+        labels = nodes[key].findall(".//{*}text")
         observed = ["".join(z.itertext()) for z in labels]
         if not isinstance(meta.get(key),str):
             raise ValueError("regenerate the main plot from original data with complete axis names")
@@ -306,8 +306,8 @@ def plot(rows, group, value, order, ylabel, out, seed=17, error="ci95", xlabel="
                     raise ValueError("log ticks ambiguous; rescale units")
                 ax.set_yticks(ticks, strings)
                 ax.yaxis.set_minor_locator(ticker.NullLocator())
-            ax.set_ylabel(ylabel)
-            ax.set_xlabel(xlabel or group)
+            ax.set_ylabel(ylabel).set_gid("ylabel")
+            ax.set_xlabel(xlabel or group).set_gid("xlabel")
             title = {"ci95":"Mean and 95% t CI", "sd":"Mean ± 1 SD", "se":"Mean ± 1 SE"}[error]
             if scale == "log":
                 title += "  /  log axis"
@@ -319,6 +319,19 @@ def plot(rows, group, value, order, ylabel, out, seed=17, error="ci95", xlabel="
             ax.grid(axis="y", color="#dfe5e5", lw=.55)
             ax.set_xticks(range(len(order)))
             fig.canvas.draw()
+            if scale == "linear" and ax.yaxis.get_major_formatter().get_offset():
+                # Supplementary axes reuse the values read from the saved SVG.
+                # Show the exponent at every tick instead of a shared multiplier.
+                limits = ax.get_ylim()
+                delta = abs(limits[1]-limits[0])
+                def tick_value(value, position):
+                    for n in range(6,18):
+                        text = format(value, f".{n}g")
+                        if abs(float(text)-value) <= delta*1e-9:
+                            return text
+                    raise ValueError("rescale ambiguous tick values")
+                ax.yaxis.set_major_formatter(ticker.FuncFormatter(tick_value))
+                fig.canvas.draw()
             renderer = fig.canvas.get_renderer()
             left = max(42, (ax.bbox.x0-ax.yaxis.get_tightbbox(renderer).x0)/2+8)
             panel = width*72-left-10
