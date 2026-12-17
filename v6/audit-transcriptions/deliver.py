@@ -3,7 +3,7 @@ from collections import Counter,defaultdict
 from decimal import localcontext,Inexact,InvalidOperation
 import json,re
 from packet import run,save,csvout,resolve
-from cells import read,number
+from cells import read,number,RESERVED
 
 WIDTH=str.maketrans({chr(c):chr(c-65248) for c in range(65281,65375)})
 def narrow(s):
@@ -93,7 +93,7 @@ def analyse(src,out,p):
     codes={}
     for key,label in p['sentinels'].items():
         canonical=narrow(key)
-        if not canonical or not label.strip() or label!=label.strip() or codes.setdefault(canonical,label)!=label:
+        if not canonical or label in RESERVED or not label.strip() or label!=label.strip() or codes.setdefault(canonical,label)!=label:
             raise ValueError('ambiguous normalized missing code')
     for m,marks in notes.items():
         if any(code.endswith(narrow(mark)) for mark in marks for code in codes):

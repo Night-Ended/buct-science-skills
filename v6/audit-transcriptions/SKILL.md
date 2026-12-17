@@ -35,7 +35,7 @@ order.json 例子如下。文件名相对输入目录。原始资料若用其他
 ~~~
 
 - 字典 CSV 表头为 metric,unit,target,factor,offset,lower,upper,bounds。每个允许的原单位一行。示例 `Length,cm,mm,10,0,0,80,[)` 表示目标范围含 0 不含 80。倍率必须为正。仅支持给出两端界限的数字。decimal 为 comma 时允许逗号小数。表头、数值及单位先核对，程序仅对数值、字典缺失码和单位处理全角 ASCII、负号、微符号与首尾空白。
-- 注释 CSV 表头为 metric,mark,action,meaning。示例 `Length,¹,flag,估读`。同行注记列一个符号或数值末尾已声明符号，去重后随该条观测写入证据。flag 保留，suppress 留空。其他行不继承，未知注记隔离。规范化后相同的缺失码不得有冲突含义。缺失码与脚注后缀有歧义时，先按原图逐项区分，切勿直接去掉上标。需要跨表传播时先依据脚注明示的范围建立原表坐标映射。不能推测作用域。
+- 注释 CSV 表头为 metric,mark,action,meaning。示例 `Length,¹,flag,估读`。同行注记列一个符号或数值末尾已声明符号，去重后随该条观测写入证据。flag 保留，suppress 留空。其他行不继承，未知注记隔离。两条入口均按各自的读数规则规范化缺失码。规范化后相同的缺失码不得有冲突含义。缺失状态使用明确的独立名称，如 absent 和 not_detected。不得占用 qualified、invalid 等内置状态。缺失码与脚注后缀有歧义时，先按原图逐项区分，切勿直接去掉上标。需要跨表传播时先依据脚注明示的范围建立原表坐标映射。不能推测作用域。
 - 示例 table.csv 为 id,item,v,u,note,ref 和一行 `01,Length,2¹,cm,,T1B2`。示意结果为 20 mm，逐格日志带估读说明。clean.csv 保留行序，usable.csv 在有明确授权时按 first_exact_review_conflict 保留完全相同的首行，冲突、缺键和非点值排除。原件不写入。阈值单列，不补点估计。核对 qc.json、cells.jsonl、changes.json、report.md 和 result.json。按原输入、plan.json、replay.txt 与 replay/ 可在新目录重算，摘要见 provenance.json。
 - 输出按实际合同提取 case_id、status、result、sources、uncertainty、exceptions、change_log，支持已生成的附件路径。合同字段改名时通过顶层 aliases 将实际字段映到上述字段或已有文件。不支持的语义、缺件或冲突需查看 failure.json 并另开新目录处理，按原合同说明未完成项，不能将生成失败标为完成。
 

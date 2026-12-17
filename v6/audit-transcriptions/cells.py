@@ -43,6 +43,25 @@ def number(s):
     return x
 
 
+RESERVED = frozenset({"ok","unit_label","qualified","unknown_metric","unknown_unit",
+                      "unknown_note","invalid","range_review","suppressed","empty"})
+
+
+def sentinel_map(rule):
+    ops=rule.get("normalize",[])
+    result={}
+    for key,label in rule.get("sentinels",{}).items():
+        if (rule.get("kind","number")=="number" and "NFKC" in ops
+                and any(ch.isnumeric() and not ch.isdecimal() for ch in key)):
+            raise ValueError("check annotations in missing code")
+        k=normalize(key,ops)[0]
+        if (not isinstance(label,str) or not label or label!=label.strip() or
+                (label in RESERVED and not (k=="" and label=="empty")) or
+                (key and not k) or result.setdefault(k,label)!=label):
+            raise ValueError("ambiguous normalized missing code")
+    return result
+
+
 def convert(raw, rule, unknown_unit=False):
     # Outside the structured workflow no note scope was provided. Do not turn
     # superscript footnote numbers into measurement digits via compatibility folding.
@@ -50,7 +69,7 @@ def convert(raw, rule, unknown_unit=False):
             and any(ch.isnumeric() and not ch.isdecimal() for ch in raw)):
         return "", "invalid", ["check_annotation"]
     s, ops = normalize(raw, rule.get("normalize", []))
-    codes = rule.get("sentinels", {})
+    codes = sentinel_map(rule)
     if s in codes:
         if not codes[s] or codes[s] == "ok":
             raise ValueError("ambiguous missing code")
@@ -129,6 +148,7 @@ def compute(file, rules):
             if 'min' in rule and 'max' in rule and number(rule['min']) > number(rule['max']):
                 raise ValueError("reversed bounds")
             normalize("", rule.get("normalize", []))
+            sentinel_map(rule)
             if "units" in rule:
                 col = rule["unit_column"]
                 if (col not in header or col in specific | set(shared)
