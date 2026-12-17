@@ -1,0 +1,372 @@
+"""Independent groups. Export the data and inspect geometry in the final SVG."""
+import csv
+import json
+import math
+import statistics
+from decimal import Decimal, InvalidOperation
+import re
+import warnings
+from pathlib import Path
+from collections import defaultdict
+import xml.etree.ElementTree as ET
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib import font_manager, ticker
+import numpy as np
+from scipy.stats import t
+from PIL import Image
+from pdftext import save_pdf
+
+MODES = {"sd": "±1 sample SD", "se": "±1 SE of mean", "ci95": "95% t CI of mean"}
+
+
+DOT_PT = 3.4
+CLEAR_PT = DOT_PT + .35
+
+
+def _spread(ax, artist, center, pitch):
+    """Move only categorical x, in physical points after layout and axis transforms."""
+    y = ax.transData.transform(artist.get_xydata())[:, 1] * 72 / ax.figure.dpi
+    x = (artist.get_xdata() - center) * pitch
+    indices = np.argsort(y, kind="stable")
+    # Keep the diamond, caps and group boundaries clear.
+    inside, outside = 6.25, pitch / 2 - 2.25
+    left = 0
+    placed = x.copy()
+    for j, k in enumerate(indices):
+        while y[k] - y[indices[left]] >= CLEAR_PT:
+            left += 1
+        sites = [(-outside, -inside), (inside, outside)]
+        for prev in indices[left:j]:
+            width = math.sqrt(max(0., CLEAR_PT**2 - (y[k] - y[prev])**2))
+            lo, hi = placed[prev] - width, placed[prev] + width
+            sites = ([(a, min(b, lo)) for a, b in sites if a <= lo] +
+                     [(max(a, hi), b) for a, b in sites if b >= hi])
+            if not sites:
+                break
+        if not sites:
+            # Dense ties may fragment the usable space. Repack the whole group
+            # in evenly spaced lanes, keeping both order and y in the output.
+            ys = y[indices]
+            start = np.searchsorted(ys, ys - CLEAR_PT, side="right")
+            peak = int(max(np.arange(1, len(ys)+1) - start))
+            capacity = 1 + math.floor((outside-inside) / CLEAR_PT)
+            count = max(capacity, (peak+1)//2)
+            lane = np.linspace(inside, outside, count)
+            slots = np.r_[-lane[::-1], lane]
+            # Select the closest free lane. On overload cycle through every
+            # lane first, rather than discarding observations.
+            if count > capacity:
+                placed[indices] = np.resize(slots, len(indices))
+            else:
+                last = np.full(len(slots), -np.inf)
+                for idx in indices:
+                    costs = np.where(y[idx]-last >= CLEAR_PT, abs(slots-x[idx]), np.inf)
+                    slot = int(np.argmin(costs))
+                    placed[idx] = slots[slot]
+                    last[slot] = y[idx]
+            break
+        placed[k] = min((min(max(x[k], a), b) for a, b in sites), key=lambda t: abs(t-x[k]))
+    result = center + placed / pitch
+    artist.set_xdata(result)
+    return result
+
+
+def _pair_counts(points):
+    from scipy.spatial import cKDTree
+    tree = cKDTree(points)
+    # The self count includes both directions and the diagonal.
+    limits = np.nextafter([2., DOT_PT], 0.)
+    counts = tree.count_neighbors(tree, limits)
+    return [int((n-len(points))//2) for n in counts]
+
+
+def _wrap(text, limit, font, renderer):
+    lines, current = [], ""
+    for ch in str(text):
+        width = renderer.get_text_width_height_descent(current + ch, font, False)[0]
+        if ch == "\n" or width > limit:
+            if not current:
+                raise ValueError("overlapping categories; use panels")
+            lines.append(current)
+            current = "" if ch == "\n" else ch
+        else:
+            current += ch
+    if len(current) == 1 and lines and len(lines[-1]) >= 4 and not current.isspace():
+        tail = lines[-1][-1] + current
+        if renderer.get_text_width_height_descent(tail, font, False)[0] <= limit:
+            current, lines[-1] = tail, lines[-1][:-1]
+    return "\n".join(lines + [current])
+
+
+def verify_svg(out):
+    """Compare serialized marks and endpoints against the exported tables."""
+    out = Path(out)
+    root = ET.parse(out / "figure.svg").getroot()
+    nodes = {n.get("id"): n for n in root.iter() if n.get("id")}
+    meta = json.loads((out / "layout.json").read_text())
+    with (out / "summary.csv").open(newline="") as f:
+        table = list(csv.reader(f))[1:]
+    with (out / "points.csv").open(newline="") as f:
+        points = list(csv.reader(f))[1:]
+    n = len(table)
+    x0, top, width, height = meta["box_pt"]
+    low, high = meta["limits"]
+    transform = math.log10 if meta["scale"] == "log" else float
+    def xy(x, y):
+        ratio = (transform(float(y))-transform(low))/(transform(high)-transform(low))
+        if not (0 <= ratio <= 1 and -.5 <= float(x) <= n-.5):
+            raise ValueError("clipped mark")
+        return [x0 + width*(float(x)+.5)/n, top + height*(1-ratio)]
+    def marks(name):
+        return [[float(u.get("x")), float(u.get("y"))]
+                for u in nodes[name].findall(".//{*}use")]
+    def same(a, b):
+        if np.shape(a) != np.shape(b) or not np.allclose(a, b, rtol=0, atol=0.002):
+            raise ValueError("saved SVG differs from table")
+    same(list(map(float, root.get("viewBox").split()))[2:], meta["size_pt"])
+    count = near = overlap = 0
+    short, close = [], []
+    for i, (label, size, mean, lo, hi) in enumerate(table):
+        expected = [xy(x, y) for g, x, y, _ in points if g == label]
+        if len(expected) != int(size):
+            raise ValueError("point count differs")
+        raw = marks(f"raw{i}")
+        same(raw, expected)
+        if any(abs(x-(x0+width*(i+.5)/n)) > width/(2*n)-DOT_PT/2 for x, _ in raw):
+            raise ValueError("point outside its category")
+        a, b = _pair_counts(raw)
+        near += a
+        overlap += b
+        same(marks(f"mean{i}"), [xy(i, mean)])
+        if int(size) > 1:
+            path = nodes[f"bar{i}"].find(".//{*}path").get("d")
+            coords = re.fullmatch(r"\s*M\s+(\S+)\s+(\S+)\s+L\s+(\S+)\s+(\S+)\s*", path)
+            if not coords:
+                raise ValueError("unexpected interval path")
+            same(np.array(coords.groups(), float).reshape(2, 2), [xy(i, lo), xy(i, hi)])
+            ends = [xy(i, lo), xy(i, hi)]
+            same(marks(f"caps{i}"), ends)
+            if min(abs(xy(i,mean)[1]-end[1]) for end in ends) < 5:
+                close.append(label)
+                if list(nodes).index(f"caps{i}") < list(nodes).index(f"mean{i}"):
+                    raise ValueError("short interval covered by mean")
+            if abs(ends[0][1]-ends[1][1]) < 1.2:
+                short.append(dict(group=label, low=lo, high=hi))
+            count += 1
+        elif lo or hi or f"bar{i}" in nodes:
+            raise ValueError("interval for singleton")
+    if (sum(int(r[1]) for r in table) != len(points) or
+            len([s for s in nodes if re.fullmatch(r"raw\d+", s)]) != n):
+        raise ValueError("extra points")
+    return dict(points=len(points), means=n, intervals=count, near_pairs=near,
+                overlap_pairs=overlap, diameter_pt=DOT_PT, short=short, foreground_caps=close)
+
+
+def measurement(value):
+    """Reject ambiguous separators before a spelling like 1_8 can become 18."""
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError("boolean measurement")
+    if isinstance(value, str):
+        value = value.strip()
+        if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?", value):
+            raise ValueError("clean nondecimal entries before plotting")
+        try:
+            value = Decimal(value)
+        except InvalidOperation as exc:
+            raise ValueError("decimal out of range") from exc
+    if not isinstance(value, (int,float,Decimal,np.integer,np.floating)):
+        raise ValueError("invalid measurement")
+    try:
+        result = float(value)
+    except (OverflowError,ValueError) as exc:
+        raise ValueError("rescale observations") from exc
+    if not math.isfinite(result) or (result == 0 and value != 0):
+        raise ValueError("out of range")
+    return result
+
+
+def plot(rows, group, value, order, ylabel, out, seed=17, error="ci95", xlabel="",
+         width_mm=152.4, scale="linear", nonpositive="reject"):
+    if error not in MODES or scale not in {"linear", "log"} or nonpositive not in {"reject", "linear"}:
+        raise ValueError("check error, scale and nonpositive")
+    by = defaultdict(list)
+    for index, r in enumerate(rows, 1):
+        g, y = r[group], measurement(r[value])
+        if not math.isfinite(y) or g is None or not str(g).strip():
+            raise ValueError("filter and record exclusions before plotting")
+        by[g].append((index, y))
+    order = list(order)
+    if (not order or set(by) != set(order) or len(order) != len(by)
+            or len(set(map(str, order))) != len(order)):
+        raise ValueError("check group identities and order")
+    width = width_mm/25.4
+    if not 3 <= width <= 20:
+        raise ValueError("unsupported width (76.2 to 508 mm)")
+    rng = np.random.default_rng(seed)
+    table, points = [], []
+    for i, g in enumerate(order):
+        vals = [y for _, y in by[g]]
+        n, mean = len(vals), statistics.mean(vals)
+        lo = hi = None
+        if n > 1:
+            h = statistics.stdev(vals)
+            if error != "sd":
+                h /= math.sqrt(n)
+            if error == "ci95":
+                h *= float(t.ppf(.975, n-1))
+            lo, hi = mean-h, mean+h
+        table.append((g, n, mean, lo, hi))
+        # Leave the mean and interval a clear central lane even for a singleton.
+        offsets = rng.choice([-1, 1], n) * rng.uniform(.11, .32, n)
+        for (index, y), x in zip(by[g], i+offsets):
+            points.append((g, x, y, index))
+    requested = scale
+    if scale == "log" and (any(y <= 0 for _, _, y, _ in points)
+                           or any(lo is not None and lo <= 0 for _, _, _, lo, _ in table)):
+        if nonpositive == "reject":
+            raise ValueError("nonpositive observation or endpoint; review scale")
+        scale = "linear"
+    out = Path(out)
+    if out.exists() and any(out.iterdir()):
+        raise FileExistsError(out)
+    out.mkdir(exist_ok=True)
+    fonts = {f.name for f in font_manager.fontManager.ttflist}
+    names = ["DejaVu Sans"] + [f for f in ("Noto Sans CJK SC", "Noto Sans CJK JP") if f in fonts]
+    settings = {"font.family": names, "font.size": 8, "text.parse_math": False,
+                "pdf.fonttype": 42, "svg.fonttype": "none", "svg.hashsalt": "evidence"}
+    with plt.rc_context(settings), warnings.catch_warnings():
+        warnings.filterwarnings("error", message=r"Glyph .* missing from .*font.*")
+        fig, ax = plt.subplots(figsize=(width, 4.1), dpi=144)
+        try:
+            ax.set_yscale(scale)
+            ax.set_xlim(-.5, len(order)-.5)
+            ax.margins(y=.1)
+            if scale == "linear":
+                ax.yaxis.set_major_locator(ticker.MaxNLocator(6))
+                ax.ticklabel_format(axis="y", useOffset=False)
+            dots, caps = [], {}
+            for i, (g, n, mean, lo, hi) in enumerate(table):
+                raw = [(x, y) for label, x, y, _ in points if g == label]
+                dot, = ax.plot(*zip(*raw), "o", ms=DOT_PT, mec="none", alpha=.58,
+                               color="#067887", gid=f"raw{i}")
+                dots.append(dot)
+                if n > 1:
+                    ax.plot([i, i], [lo, hi], color="#973C16", lw=1.45,
+                            gid=f"bar{i}", zorder=4)
+                    caps[i], = ax.plot([i, i], [lo, hi], "_", ms=6, mew=1.2,
+                                       color="#973C16", gid=f"caps{i}", zorder=4)
+                ax.plot(i, mean, "D", color="#973C16", mec="white", mew=.55,
+                        ms=5.4, gid=f"mean{i}", zorder=5)
+            if scale == "log":
+                lo, hi = ax.get_ylim()
+                # Limit minor tick crowding, especially for a fraction of a decade.
+                ticks = []
+                start, stop = math.floor(math.log10(lo)), math.ceil(math.log10(hi))
+                for f in ((1,), (1, 2, 5), range(1,10)):
+                    ticks = [k*10.**j for j in range(start, stop+1) for k in f
+                             if lo < k*10.**j < hi]
+                    if len(ticks) >= 3:
+                        break
+                if len(ticks) < 3:
+                    ticks = [v for v in ticker.MaxNLocator(5).tick_values(lo, hi)
+                             if lo < v < hi]
+                ticks = ticks[::max(1, math.ceil(len(ticks)/6))]
+                strings = [format(x, ".6g") for x in ticks]
+                if len(ticks) < 2 or len(strings) != len(set(strings)):
+                    raise ValueError("log ticks ambiguous; rescale units")
+                ax.set_yticks(ticks, strings)
+                ax.yaxis.set_minor_locator(ticker.NullLocator())
+            ax.set_ylabel(ylabel)
+            ax.set_xlabel(xlabel or group)
+            title = {"ci95":"Mean and 95% t CI", "sd":"Mean ± 1 SD", "se":"Mean ± 1 SE"}[error]
+            if scale == "log":
+                title += "  /  log axis"
+            ax.set_title(title, loc="left", size=9, pad=9, weight="bold")
+            ax.spines[["top", "right", "left"]].set_visible(False)
+            ax.spines["bottom"].set_color("#a5a9aa")
+            ax.set_axisbelow(True)
+            ax.tick_params(length=0, pad=5)
+            ax.grid(axis="y", color="#dfe5e5", lw=.55)
+            ax.set_xticks(range(len(order)))
+            fig.canvas.draw()
+            renderer = fig.canvas.get_renderer()
+            left = max(42, (ax.bbox.x0-ax.yaxis.get_tightbbox(renderer).x0)/2+8)
+            panel = width*72-left-10
+            pitch = panel/len(order)
+            if pitch < 26:
+                raise ValueError("overlapping labels; use panels or widen")
+            fp = font_manager.FontProperties(size=8)
+            labels = [_wrap(g, (pitch-6)*2, fp, renderer) + f"\nn={len(by[g])}" for g in order]
+            bottom = 36+12*max(len(x.splitlines()) for x in labels)
+            height = min(224, max(144, panel*.68))
+            full = bottom + height + 33
+            fig.set_size_inches(width, full/72)
+            ax.set_position([left/(width*72), bottom/full, panel/(width*72), height/full])
+            ax.set_xticks(range(len(order)), labels)
+            fig.canvas.draw()
+            boxes = [obj.get_window_extent() for obj in ax.get_xticklabels()]
+            if any(a.overlaps(b) for a,b in zip(boxes,boxes[1:])):
+                raise ValueError("overlapping labels; use panels")
+            yticks = [t.get_window_extent() for t in ax.get_yticklabels()]
+            if any(a.overlaps(b) for a,b in zip(yticks,yticks[1:])):
+                raise ValueError("overlapping vertical ticks")
+            tight = ax.get_tightbbox(fig.canvas.get_renderer())
+            if not all(fig.bbox.contains(*p) for p in tight.get_points()):
+                raise ValueError("axis text outside page; wrap or widen")
+            # Use the final physical scale, including a nonlinear axis. A white
+            # diamond outline must not sever either cap on a narrow interval.
+            for i, cap in caps.items():
+                mean, lo, hi = table[i][2:]
+                mid, a, b = ax.transData.transform([(i,mean),(i,lo),(i,hi)])[:,1] * 72 / fig.dpi
+                if min(abs(mid-a),abs(mid-b)) < 5:
+                    cap.set_zorder(6)
+                    cap.set_markersize(8)
+                    cap.set_markeredgewidth(.90)
+                    cap.set_color("#621B09")
+            shifts = [_spread(ax, dot, i, pitch) for i, dot in enumerate(dots)]
+            points = [(g, x, y, idx) for (g, _, y, idx), x in
+                      zip(points, np.concatenate(shifts), strict=True)]
+            layout = dict(size_pt=[width*72,full], box_pt=[left,33,panel,height],
+                          width_mm=width_mm, limits=list(ax.get_ylim()), seed=seed,
+                          requested=requested, scale=scale, error=error, fonts=names,
+                          diameter_pt=DOT_PT, target_spacing_pt=CLEAR_PT)
+            (out/"layout.json").write_text(json.dumps(layout, allow_nan=False))
+            save_pdf(fig, out/"figure.pdf", names)
+            for ext in ("svg","png"):
+                fig.savefig(out/f"figure.{ext}", dpi=300)
+        finally:
+            plt.close(fig)
+    for name, head, data in [
+        ("summary", ["group", "n", "mean", "low_"+error, "high_"+error], table),
+        ("points", ["group", "plot_x", "value", "input_index_1based"], points),
+    ]:
+        with (out/(name+".csv")).open("w", newline="", encoding="utf8") as f:
+            w = csv.writer(f)
+            w.writerow(head)
+            w.writerows(data)
+    note = (f"{ylabel} by {xlabel or group} (equally spaced categories). Each circle is one "
+            f"independent unit; n below each label. Diamonds are arithmetic means. "
+            f"Bars show {MODES[error]} on original values for n >= 2. "
+            f"Horizontal jitter only (seed {seed}). Vertical axis: {scale}.")
+    if scale != requested:
+        note += " Linear fallback: observation or endpoint <= 0; all units retained."
+    checked = verify_svg(out)
+    note += " Horizontal positions adjusted for spacing within categories."
+    if checked["foreground_caps"]:
+        note += " Dark foreground caps retain the true endpoints near a diamond."
+    if checked["short"]:
+        note += " Very short intervals (<1.2 pt) may appear as one line. Exact limits: "
+        note += "; ".join(f"{z['group']} [{z['low']}, {z['high']}]" for z in checked["short"])+"."
+    if checked["overlap_pairs"]:
+        note += (f" Warning: {checked['overlap_pairs']} pairs of circles overlap. "
+                 "Use a wider panel or facets to separate dense observations.")
+    (out/"caption.txt").write_text(note, encoding="utf8")
+    with Image.open(out/"figure.png") as im:
+        im.load()
+        if abs(im.width-width*300) > 1:
+            raise ValueError("wrong raster width")
+    (out/"checked.json").write_text(json.dumps(checked))
+    return table
