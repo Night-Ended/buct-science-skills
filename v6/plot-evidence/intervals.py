@@ -18,6 +18,7 @@ import numpy as np
 from scipy.stats import t
 from PIL import Image
 from pdftext import save_pdf
+from contract import parse
 
 MODES = {"sd": "±1 sample SD", "se": "±1 SE of mean", "ci95": "95% t CI of mean"}
 
@@ -106,7 +107,14 @@ def verify_svg(out):
     out = Path(out)
     root = ET.parse(out / "figure.svg").getroot()
     nodes = {n.get("id"): n for n in root.iter() if n.get("id")}
-    meta = json.loads((out / "layout.json").read_text())
+    meta = parse(out / "layout.json")
+    for index, key in [(1, "xlabel"), (2, "ylabel")]:
+        labels = nodes[f"matplotlib.axis_{index}"].findall("./{*}g/{*}text")
+        observed = ["".join(z.itertext()) for z in labels]
+        if not isinstance(meta.get(key),str):
+            raise ValueError("regenerate the main plot from original data with complete axis names")
+        if not observed or observed != meta[key].splitlines():
+            raise ValueError("axis label changed or incomplete")
     with (out / "summary.csv").open(newline="") as f:
         table = list(csv.reader(f))[1:]
     with (out / "points.csv").open(newline="") as f:
@@ -165,6 +173,18 @@ def verify_svg(out):
                 overlap_pairs=overlap, diameter_pt=DOT_PT, short=short, foreground_caps=close)
 
 
+def category_kind(label):
+    if isinstance(label, (bool, np.bool_)):
+        raise ValueError("boolean category")
+    if isinstance(label, str) and label.strip() and label.strip()==label and label.isprintable():
+        return str
+    if isinstance(label, (int, np.integer)):
+        return int
+    if isinstance(label, (float, np.floating)) and math.isfinite(label):
+        return float
+    raise ValueError("check category spelling, type and whitespace")
+
+
 def measurement(value):
     """Reject ambiguous separators before a spelling like 1_8 can become 18."""
     if isinstance(value, (bool, np.bool_)):
@@ -192,13 +212,20 @@ def plot(rows, group, value, order, ylabel, out, seed=17, error="ci95", xlabel="
          width_mm=152.4, scale="linear", nonpositive="reject"):
     if error not in MODES or scale not in {"linear", "log"} or nonpositive not in {"reject", "linear"}:
         raise ValueError("check error, scale and nonpositive")
+    kinds = set()
     by = defaultdict(list)
     for index, r in enumerate(rows, 1):
         g, y = r[group], measurement(r[value])
         if not math.isfinite(y) or g is None or not str(g).strip():
             raise ValueError("filter and record exclusions before plotting")
+        kinds.add(category_kind(g))
         by[g].append((index, y))
+    if isinstance(order,(str,bytes)):
+        raise ValueError("require an explicit list of categories")
     order = list(order)
+    kinds.update(category_kind(g) for g in order)
+    if len(kinds)!=1 or len({" ".join(str(g).split()) for g in order}) != len(order):
+        raise ValueError("mixed or ambiguous category labels")
     if (not order or set(by) != set(order) or len(order) != len(by)
             or len(set(map(str, order))) != len(order)):
         raise ValueError("check group identities and order")
@@ -329,7 +356,7 @@ def plot(rows, group, value, order, ylabel, out, seed=17, error="ci95", xlabel="
             shifts = [_spread(ax, dot, i, pitch) for i, dot in enumerate(dots)]
             points = [(g, x, y, idx) for (g, _, y, idx), x in
                       zip(points, np.concatenate(shifts), strict=True)]
-            layout = dict(size_pt=[width*72,full], box_pt=[left,33,panel,height],
+            layout = dict(xlabel=xlabel or group, ylabel=ylabel, size_pt=[width*72,full], box_pt=[left,33,panel,height],
                           width_mm=width_mm, limits=list(ax.get_ylim()), seed=seed,
                           requested=requested, scale=scale, error=error, fonts=names,
                           diameter_pt=DOT_PT, target_spacing_pt=CLEAR_PT)
@@ -348,9 +375,11 @@ def plot(rows, group, value, order, ylabel, out, seed=17, error="ci95", xlabel="
             w.writerow(head)
             w.writerows(data)
     note = (f"{ylabel} by {xlabel or group} (equally spaced categories). Each circle is one "
-            f"independent unit; n below each label. Diamonds are arithmetic means. "
+            f"observation. Group counts are given as n. Diamonds are arithmetic means. "
             f"Bars show {MODES[error]} on original values for n >= 2. "
             f"Horizontal jitter only (seed {seed}). Vertical axis: {scale}.")
+    if error != "sd":
+        note += " Inference assumes independent observations. Check the sampling design."
     if scale != requested:
         note += " Linear fallback: observation or endpoint <= 0; all units retained."
     checked = verify_svg(out)

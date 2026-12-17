@@ -1,5 +1,6 @@
 """Inspect the live case or check real output. No generated answers."""
 
+from decimal import Decimal
 import hashlib
 import json
 import math
@@ -18,7 +19,7 @@ def parse(p):
 
     def finite(t):
         x = float(t)
-        if not math.isfinite(x):
+        if not math.isfinite(x) or (x == 0 and Decimal(t) != 0):
             raise ValueError("number out of range in " + str(p))
         return x
 

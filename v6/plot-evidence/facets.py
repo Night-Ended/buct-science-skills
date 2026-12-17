@@ -3,14 +3,15 @@ import csv, json, math, statistics, tempfile, warnings, shutil
 from pathlib import Path
 from xml.etree import ElementTree as ET
 import numpy as np
-from intervals import DOT_PT, MODES, _pair_counts, plt, ticker, t, verify_svg
+from contract import parse
+from intervals import category_kind, measurement, DOT_PT, MODES, _pair_counts, plt, ticker, t, verify_svg
 from pdftext import save_pdf
 from PIL import Image
 
 PITCH = 4.10
 
 def read(p):
-    return json.loads(p.read_text(encoding='utf8'))
+    return parse(p)
 
 def table(p):
     with p.open(newline='',encoding='utf8') as f:
@@ -53,9 +54,10 @@ def validate(raw, group, value, main):
     points=table(main/'points.csv')
     check(verify_svg(main)==read(main/'checked.json'),'Main checks differ.')
     check(sorted(int(p[3]) for p in points)==list(range(1,len(raw)+1)),'Source indexing changed.')
+    check(len({category_kind(row[group]) for row in raw})==1,'Mixed category types.')
     for g,_,v,idx in points:
         row=raw[int(idx)-1]
-        check(str(row[group])==g and float(row[value])==float(v),'Source mapping changed.')
+        check(str(row[group])==g and measurement(row[value])==measurement(v),'Source mapping changed.')
     series=[]
     for g,n,m,lo,hi in summary:
         seq=[(int(p[3]),float(p[2])) for p in points if p[0]==g]
@@ -85,6 +87,14 @@ def summary_bytes(main,span):
     csv.writer(text).writerows([head,*data[span[0]:span[1]]])
     return text.getvalue().encode('utf8')
 
+def panel_title(meta,span):
+    title={'ci95':'Mean and 95% t CI','sd':'Mean ± 1 SD','se':'Mean ± 1 SE'}[meta['error']]
+    if meta['scale']=='log':title+='  /  log axis'
+    title += '    |    ' + ' '.join(meta['xlabel'].splitlines())
+    if span:title += f"    |    {span[2]} / {span[3]}"
+    return title
+
+
 def verify_rows(raw,group,value,main,dest,*,span=None):
     """Reconcile the supplementary SVG, its point table and the recorded input."""
     main,dest=Path(main),Path(dest)
@@ -98,6 +108,11 @@ def verify_rows(raw,group,value,main,dest,*,span=None):
     root=ET.parse(dest/'figure.svg').getroot()
     panels=root.findall(".//{*}g[@id]")
     nodes={s.get('id'):s for s in root.iter() if s.get('id')}
+    def lines(key):
+        return [''.join(z.itertext()) for z in nodes[key].findall('.//{*}text')]
+    check(lines('panel_title')==[panel_title(meta,span)],'Changed category or heading.')
+    for i in range(len(summary)):
+        check(lines(f'measure{i}')==meta['ylabel'].splitlines(),'Changed measure or unit.')
     left,_,width,height=meta['box_pt']
     def same(a,b):
         check(np.shape(a)==np.shape(b) and np.allclose(a,b,rtol=0,atol=.002),'Changed SVG position.')
@@ -158,14 +173,7 @@ def build(raw,group,value,main,out,auth,*,span=None):
             check(abs(float(line.get('d').split()[2])-meta['box_pt'][1]-axis(meta,v)*height)<.002,'Ambiguous tick labels.')
             ticks.append((v,text.text))
     check(len(ticks)>=2,'No usable shared ticks.')
-    yname=src.find(".//{*}g[@id='matplotlib.axis_2']/{*}g/{*}text")
-    check(yname is not None and yname.text,'Missing unit label.')
-    title={'ci95':'Mean and 95% t CI','sd':'Mean ± 1 SD','se':'Mean ± 1 SE'}[meta['error']]
-    if meta['scale']=='log':title+='  /  log axis'
-    if span:
-        xname=src.find(".//{*}g[@id='matplotlib.axis_1']/{*}g/{*}text")
-        check(xname is not None and xname.text,'Missing category label.')
-        title += f"    |    {xname.text}    |    {span[2]} / {span[3]}"
+    title=panel_title(meta,span)
     fonts=meta['fonts']
     style={'font.family':fonts,'font.size':8,'text.parse_math':False,'pdf.fonttype':42,'svg.fonttype':'none','svg.hashsalt':'evidence'}
     points=[]
@@ -173,7 +181,7 @@ def build(raw,group,value,main,out,auth,*,span=None):
         warnings.filterwarnings('error',message='Glyph .* missing from .*font.*')
         fig=plt.figure(figsize=(w/72,full/72),dpi=144)
         try:
-            heading=fig.text(left/w,1-9/full,title,va='top',size=9,weight='bold')
+            heading=fig.text(left/w,1-9/full,title,gid="panel_title",va='top',size=9,weight='bold')
             for i,(g,n,m,lo,hi) in enumerate(summary):
                 a=fig.add_axes([left/w,1-(tops[i]+height)/full,width/w,height/full])
                 a.set_yscale(meta['scale']);a.set_xticks([])
@@ -181,7 +189,7 @@ def build(raw,group,value,main,out,auth,*,span=None):
                 a.yaxis.set_minor_locator(ticker.NullLocator())
                 a.set_xlim(-.5,.5);a.set_ylim(*meta['limits'])
                 a.tick_params(length=0,pad=5)
-                a.set_ylabel(yname.text)
+                a.set_ylabel(meta['ylabel']).set_gid(f'measure{i}')
                 label=a.text(0,1+7/height,f'{g}   n={n}',ha='left',va='bottom',transform=a.transAxes,gid=f'label{i}')
                 if any(ord(c)>=0x3000 for c in str(g)) and len(fonts)>1:
                     label.set_fontfamily([fonts[1]])
@@ -217,10 +225,12 @@ def build(raw,group,value,main,out,auth,*,span=None):
     check(checked['short']==[z for z in read(main/'checked.json')['short'] if z['group'] in {r[0] for r in summary}],'Short intervals changed.')
     with Image.open(out/'figure.png') as image:
         image.load();check(abs(image.width-w/72*300)<1.1,'Changed raster width.')
-    note=(f"Each row is one category. Shared {meta['scale']} axis for {yname.text}. "
-          f"Each dot is one independent unit. Horizontal separation has no numeric meaning. "
+    note=(f"Each row is one category. Shared {meta['scale']} axis for {' '.join(meta['ylabel'].splitlines())} by {' '.join(meta['xlabel'].splitlines())}. "
+          f"Each dot represents one observation. Horizontal separation has no numeric meaning. "
           f"Diamonds show arithmetic means. Bars show {MODES[meta['error']]} for n >= 2. "
           "Dark caps near the diamond keep their true positions.")
+    if meta['error']!='sd':
+        note+=' Inference assumes independent observations. Check the sampling design.'
     if checked['short']:
         note+=' Short intervals (<1.2 pt) may look like one line. Exact limits: '+', '.join(f"{v['group']} [{v['low']}, {v['high']}]" for v in checked['short'])+'.'
     (out/'caption.txt').write_text(note)
@@ -249,12 +259,12 @@ def permission(a,task_text,confirmed):
     q=q.casefold()
     # Reject negative or conflicting scope, but do not interpret an instruction
     # to preserve source data as a ban on additional figures.
-    actions=r'禁止|拒绝|撤销|取消|未授权|无许可|无权|不(?:允许|同意|授权|可|准|能|要|支持|得(?!超过))|无需|仅供示例|\b(?:no|not|never|forbid\w*|prohibited|denied|example)\b'
+    actions=r'禁止|拒绝|撤销|取消|未授权|未允许|无许可|无权|不(?:接受|接收|提供|允许|同意|授权|可|准|能|要|支持|得(?!超过))|无需|仅供示例|\b(?:no|not|never|forbid\w*|prohibited|denied|example)\b'
     terms=r'分面|面板|补图|附图|另附|多页|跨页|分页|授权|许可|附加|附件|\b(?:panels?|facets?|pages?|appendix|supplement\w*|permission)\b'
     for clause in re.split(r'[。！；？!?;\n]',full):
         if re.search(actions,clause) and re.search(terms,clause):
             return False
-    if re.search(r'仅(?:交|保留|提交)主图|只(?:交|要|收|准)单图|只交主图|只收主图|main (?:figure|plot) only',full):
+    if re.search(r'(?:仅|只)(?:允许|接受|接收|保留|提供|提交|交|收)主图|只(?:交|要|收|准)单图|只交主图|只收主图|main (?:figure|plot) only',full):
         return False
     if not (re.search(r'授权|允许|可|同意|许可|另附|请|\ballow\w*\b|\bpermit\w*\b|\bplease\b',q) and
             re.search(r'分面|面板|\bfacets?\b|\bpanels?\b',q) and
@@ -268,7 +278,7 @@ def permission(a,task_text,confirmed):
         if re.search(r'(?:只|仅)(?:限|允许|准|能|收|可|接受|提供)?(?:一页|单页)|限单页|single page only|only one page',full):return False
         caps=re.findall(r'(?:最多|至多|上限为?|不超过|up to|max(?:imum)?(?: of)?)\s*(\d+)\s*(?:页|pages?)',full)
         if any(limit>int(n) for n in caps):return False
-    bounds=re.findall(r'(?:高度(?:上限)?|(?:单|每)页(?:高)?|height|up to|上限|不超过|不得超过|不高于|and)\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)',full)
+    bounds=re.findall(r'(?:高度(?:上限|限制|限值)?|(?:单|每)页(?:高)?|height|up to|上限|不超过|不得超过|不高于|and)\s*(\d+(?:\.\d+)?)\s*(?:mm|毫米)',full)
     return all(height<=float(h) for h in bounds)
 
 def supplement(raw,group,value,main,dest,*,authorization=None,task_text='',

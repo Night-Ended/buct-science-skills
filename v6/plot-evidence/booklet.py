@@ -13,7 +13,7 @@ def prepare(raw,group,value,source_id,main,a):
     check(isinstance(source_id,str) and source_id and source_id not in (group,value),
           'Map an original row ID, separate from the grouping and measurement fields.')
     ids=[item[source_id] for item in raw]
-    check(all(type(v) in (str,int) and str(v).strip() for v in ids) and
+    check(len(set(map(type,ids)))==1 and all(type(v) in (str,int) and str(v).strip() for v in ids) and
           len(set(map(str,ids)))==len(ids),'Missing or duplicate original row ID.')
     height=meta['box_pt'][3]
     capacity=math.floor((a['max_height_mm']*72/25.4-32)/(height+31))
