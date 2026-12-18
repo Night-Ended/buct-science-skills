@@ -25,7 +25,7 @@ def center(x):
         raise ValueError("rescale before diagnostics")
     return z
 
-def inspect_sample(x, precision=0.):
+def inspect_sample(x, precision=0., fence_values=None):
     d=dict(n=len(x),normality_p=None,outliers=[],leave_one_out_mean=None)
     if len(x)>1:
         exact=[Fraction(v) for v in x]
@@ -39,7 +39,7 @@ def inspect_sample(x, precision=0.):
         return d
     if len(x)>=4:
         # Exact linear interpolation on the round-trip decimal spellings.
-        raw=[Fraction(str(v)) for v in x]
+        raw=[Fraction(str(v)) for v in x] if fence_values is None else fence_values
         ordered=sorted(raw)
         def quartile(q):
             i,f=divmod((len(raw)-1)*q,4)
@@ -56,7 +56,8 @@ def inspect_sample(x, precision=0.):
 def diagnostics(x,y,paired):
     if paired:
         precision=max((math.ulp(v) for v in x+y), default=0.)
-        return dict(differences=inspect_sample([a-b for a,b in zip(x,y)],precision),
+        exact=[Fraction(str(a))-Fraction(str(b)) for a,b in zip(x,y)]
+        return dict(differences=inspect_sample([a-b for a,b in zip(x,y)],precision,exact),
                     variance='paired differences')
     z=dict(left=inspect_sample(x),right=inspect_sample(y),levene_p=None)
     if min(len(x),len(y))>=2:
@@ -79,8 +80,16 @@ def cell(value):
                    (i==0 or i==len(text)-1 or c!=' ') else c
                    for i,c in enumerate(text))
 
-def reading(row,p):
+def prose(value):
+    # A name can start a list/heading or contain HTML, emphasis or a link.
+    text=str(value)
+    if text.startswith(('#','+ ','- ','=','---',':','|')) or any(c in text for c in '<>*_~[]'+chr(92)+chr(96)+chr(10)+chr(13)) or '&' in text:
+        return ''.join('&#'+str(ord(c))+';' if c in '#+=-:.' else cell(c) if c!=' ' else c for c in text)
+    return text
+
+def reading(row,p,display=False):
     est=row['estimate'];a,b=row['left'],row['right'];unit=p['unit']
+    if display:a,b,unit=map(prose,(a,b,unit))
     start=f"{a} 减 {b}，样本数 {est['A']['n']} 和 {est['B']['n']}。"
     if 'effect' in est:start+=f"估计差 {fmt(est['effect'])} {unit}。"
     if est.get('ci') is not None:
@@ -142,24 +151,24 @@ def analyse(src,out,p):
         if not audit:return
         summary.update(sampling={k:v for k,v in audit.items() if k!='units'})
         summary['files'].append('units.json')
-        lines.extend(['',f"来自 {s['file']} 的 {audit['raw_count']} 行含 {audit['missing_rows']} 行缺测，覆盖 {audit['unique']} 个独立编号。"])
+        lines.extend(['',f"来自 {prose(s['file'])} 的 {audit['raw_count']} 行含 {audit['missing_rows']} 行缺测，覆盖 {audit['unique']} 个独立编号。"])
         if audit.get('invalid_readings'):
             lines.append(f"按字典隔离 {len(audit['invalid_readings'])} 条非法读数，详见单位对照。")
         if not alerts:
             lines.append({'single':'每个编号只允许一条记录。','same_export':'同组导出复本全部核对后，仅保留来源序号最小的记录。','technical_mean':'技术读数按编号排除缺测和非法值再求算术平均。各独立单位权重相等。'}[audit['rule']])
             for g in sorted({v['group'] for v in audit['units']}):
                 part=[v for v in audit['units'] if v['group']==g]
-                lines.append(f"{g} 组共 {len(part)} 个独立单位，有效 {sum(t['value'] is not None for t in part)}。")
+                lines.append(f"{prose(g)} 组共 {len(part)} 个独立单位，有效 {sum(t['value'] is not None for t in part)}。")
         lines.append('[独立单位与原行对照](units.json)')
     if alerts:
         todo="需核验分析单位、编号空格、分组与重复授权。请核对下列来源位置和原始数据，确认后重跑。"
         if any('reading requires review' in a['reason'] for a in alerts):
             todo="当前规则不允许排除这些读数。请按字典核实原值和处置权限，确认后重跑。"
-        lines=[f"# {p['metric']} · 暂停推断",todo,""]
+        lines=[f"# {prose(p['metric'])} · 暂停推断",todo,""]
         for alert in alerts:
-            lines.append(f"- 键 {alert['key']}，记录 {alert['records']}，{alert['reason']}。")
-            if 'column' in alert:lines.append(f"  涉及字段 {alert['column']}。")
-            if 'origin' in alert:lines.append(f"  涉及 {s['file']} 来源序号 {alert['origin']}。")
+            lines.append(f"- 键 {prose(alert['key'])}，记录 {prose(alert['records'])}，{alert['reason']}。")
+            if 'column' in alert:lines.append(f"  涉及字段 {prose(alert['column'])}。")
+            if 'origin' in alert:lines.append(f"  涉及 {prose(s['file'])} 来源序号 {alert['origin']}。")
         summary=dict(metric=p['metric'],unit=p['unit'],alpha=alpha,design=p['design'],source=source,rows=[],
                      planned=p['comparisons'],flow=dict(total=len(data),usable=None),conflicts=alerts,
                      files=['trace.json','analysis.json','report.md','provenance.json'])
@@ -255,7 +264,7 @@ def analyse(src,out,p):
     method='完整配对差值 t 检验' if paired else '独立样本 Welch t 检验'
     limits=['按给定方案假定试件独立。小样本与尾部极端值可能影响均差，诊断不用于临时换检验或删点。',
             '普通边际区间不保证同时覆盖。未给实际意义界值，统计证据不能证明实际重要性、因果或等效。']
-    lines=[f"# {p['metric']} ({p['unit']})",method+f"，双侧 α={alpha}，预定比较 {len(rows)} 项。",
+    lines=[f"# {prose(p['metric'])} ({prose(p['unit'])})",method+f"，双侧 α={alpha}，预定比较 {len(rows)} 项。",
            f"来源 {len(data)} 行，核查 {len(trace)} 个读数，有效 {flow['valid']}，缺测 {flow['missing']}，非法 {flow['invalid']}。有效行还须按设计配对或分组。",
            '|左|右|效应|原 p|Holm p|','|---|---|---|---|---|']
     if audit:
@@ -276,7 +285,7 @@ def analyse(src,out,p):
     lines+=['','## 估计和检查','']
     for i,row in enumerate(rows,1):
         e=row['estimate'];d=row['diagnostics']
-        lines+=[f"### 比较 {i}",row['interpretation'],
+        lines+=[f"### 比较 {i}",reading(row,p,display=True),
                 f"两侧均值 {fmt(e['A']['mean'])}、{fmt(e['B']['mean'])}，样本 SD {fmt(e['A']['sd'])}、{fmt(e['B']['sd'])}。",
                 f"SE {fmt(e.get('se'))}，df {fmt(e.get('df'))}，t {fmt(e.get('t'))}。标准化差 {fmt(e.get('standardized'))}，分母为"+('配对差的样本 SD。' if paired else '两组样本方差等权平均的平方根。')]
         for k in ('left','right','differences'):
@@ -291,7 +300,7 @@ def analyse(src,out,p):
                 if z['n']>=4:lines.append(f"四分位距规则标记 {len(z['outliers'])} 个值，保留原观察。")
             if z['leave_one_out_mean'] is not None:
                 lo,hi=z['leave_one_out_mean']
-                lines.append(f"{sample}逐一删除后的均值范围 [{fmt(lo)}, {fmt(hi)}] {p['unit']}。")
+                lines.append(f"{sample}逐一删除后的均值范围 [{fmt(lo)}, {fmt(hi)}] {prose(p['unit'])}。")
         if paired:
             lines.append(f"候选试件 {row['eligible']}，完整对 {len(row['pairs'])}，损失 {row['lost_pairs']} 对。")
         elif e['p'] is None:lines.append("本项暂停 Welch 推断。未以方差诊断取代样本或精度要求。")

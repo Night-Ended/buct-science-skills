@@ -31,6 +31,18 @@ def envelope(case,body,out,aliases):
         target=aliases.get(key,key)
         if field.get('type')=='path':
             target=field.get('value',target)
+            path=(out/target).resolve()
+            if (Path(target).is_absolute() or '..' in Path(target).parts or
+                    out.resolve() not in path.parents or path==out.resolve()/'result.json'):
+                raise ValueError('invalid attachment path')
+            if not path.exists():
+                if not field.get('required',True):
+                    continue
+                if body['status']=='partial':
+                    # Keep the partial result. Leave the failed requirement
+                    # visible to contract.py and the caller, never invent a file.
+                    body['uncertainty'].append(f"未交付必需附件 {key}（{target}），合同检查仍会报告缺项。")
+                    continue
             resolve(out,target)
             obj[key]=target
         elif target in body:
