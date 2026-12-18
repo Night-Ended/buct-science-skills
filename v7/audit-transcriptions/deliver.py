@@ -313,12 +313,12 @@ def clean_table(src,out,p):
         lines.append(f"|{name}|{r['rows']}|{r['valid']}|{r['unavailable_rate']:.2%}|{r['usable']}|{r['qualified']}|{r['unit_issues']}|")
     lines+=['','非有效占比按指标内未得到合格点值的行数除以总行数，包含限定值和需核实记录。单位待核可与其他状态重合。','']
     lines+=['## 有效读数的去向','',
-            '|指标|有效|保留|复本排除|同键冲突|缺键|保留的真零|',
+            '|指标|有效|保留|复本排除|同键冲突|缺键|目标单位下保留的零值|',
             '|---|---:|---:|---:|---:|---:|---:|']
     for m, f in membership.items():
         name=cell(m) if m.strip() else '（未标明）'
         lines.append('|'+name+'|'+'|'.join(str(f[k]) for k in ('valid','usable','repeat','conflict','missing','retained_zero'))+'|')
-    lines+=['','有效读数分为保留、复本排除、同键冲突和缺键四类。冲突按行计数。真零只计入保留项，不能再加一次。']
+    lines+=['','有效读数分为保留、复本排除、同键冲突和缺键四类。冲突按行计数。零值按换算后的目标单位统计，已计入保留项。原始读数另见逐格证据。']
     lines+=['','|指标|原生空白|字典码|字典码占比|公式待核|','|---|---:|---:|---:|---:|']
     for metric,r in stats.items():
         name=cell(metric) if metric.strip() else '（未标明）'

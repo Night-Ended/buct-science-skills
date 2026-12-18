@@ -28,12 +28,18 @@ def excel_rows(path,sheet):
             return ET.fromstring(data)
         def text(e):
             return ''.join(t.text or '' for t in e.findall('{*}t')+e.findall('{*}r/{*}t'))
+        def lookup(items, token, label):
+            if not token or not token.isascii() or not token.isdecimal() or int(token)>=len(items):
+                raise ValueError('invalid '+label)
+            return items[int(token)]
         sheets=xml('xl/workbook.xml').find('{*}sheets')
+        if sheets is None:raise ValueError('missing sheet list')
         names=[s for s in sheets if s.get('name')==sheet]
         if len(names)!=1:raise ValueError('require one declared sheet '+sheet)
-        rid=next(v for k,v in names[0].attrib.items() if k.endswith('}id'))
+        rid,=[v for k,v in names[0].attrib.items() if k.endswith('}id')]
         links=xml('xl/_rels/workbook.xml.rels')
         rel,=[r for r in links if r.get('Id')==rid and r.get('Type','').endswith('/worksheet') and r.get('TargetMode','Internal')=='Internal']
+        if not rel.get('Target'):raise ValueError('missing worksheet target')
         name=posixpath.normpath(posixpath.join('xl',rel.get('Target'))).lstrip('/')
         if not name.startswith('xl/worksheets/'):raise ValueError('unsupported sheet path')
         strings=[text(n) for n in xml('xl/sharedStrings.xml')] if 'xl/sharedStrings.xml' in book.namelist() else []
@@ -46,22 +52,28 @@ def excel_rows(path,sheet):
         ws=xml(name)
         if ws.find('{*}mergeCells') is not None:raise ValueError('resolve merged cells in '+sheet)
         head={};prior=0
-        for row in ws.find('{*}sheetData'):
-            i=int(row.get('r'))
+        sheet_data=ws.find('{*}sheetData')
+        if sheet_data is None:raise ValueError('missing data for sheet '+sheet)
+        for row in sheet_data:
+            i=int(row.get('r',''))
             if i!=prior+1:raise ValueError('noncontiguous sheet rows before '+sheet+'!'+str(i))
             prior=i;items={}
             for cell in row.findall('{*}c'):
                 addr=cell.get('r','');m=re.fullmatch('([A-Z]+)([1-9][0-9]*)',addr)
                 if not m or int(m[2])!=i or m[1] in items:raise ValueError('bad coordinate '+sheet+'!'+addr)
                 typ=cell.get('t','n');v=cell.findtext('{*}v');fx=cell.find('{*}f')
-                fmt=styles[int(cell.get('s','0'))]
+                fmt=lookup(styles,cell.get('s','0'),'style at '+sheet+'!'+addr)
                 if fx is not None:
                     if not fx.text or fx.get('t','normal')!='normal':raise ValueError('review shared/array formula '+sheet+'!'+addr)
                     tok=dict(kind='formula',raw='='+fx.text,cache=v,cache_type=typ)
                 elif typ=='s':
-                    if not v or not v.isdigit():raise ValueError('bad shared string '+addr)
-                    tok=dict(kind='text',raw=strings[int(v)])
-                elif typ=='inlineStr':tok=dict(kind='text',raw=text(cell.find('{*}is')))
+                    tok=dict(kind='text',raw=lookup(strings,v,'shared string at '+sheet+'!'+addr))
+                elif typ=='inlineStr':
+                    inline=cell.findall('{*}is')
+                    if len(inline)>1 or v is not None:
+                        raise ValueError('conflicting inline contents at '+sheet+'!'+addr)
+                    # Some exporters omit the is element for an empty text cell.
+                    tok=dict(kind='text',raw=text(inline[0]) if inline else '')
                 elif typ=='e':tok=dict(kind='excel_error',raw=v or '')
                 elif typ=='n' and v is not None:
                     if fmt!='General' and not re.fullmatch('0+(?:[.]0+)?',fmt):raise ValueError('review numeric format '+sheet+'!'+addr+' '+fmt)
