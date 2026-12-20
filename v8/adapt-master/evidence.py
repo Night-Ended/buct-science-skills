@@ -184,7 +184,7 @@ def limited(raw):
         r"revok\w*|withdraw\w*|cancel\w*|invalid\w*|waiv\w*|suspend\w*|disallow\w*|deni\w*|leave|blank|empty|exempt\w*|avoid|prevent|ban\w*|first|second|third|fourth|last|closing|opening|specific|even|odd|appendix|cover|selected|certain)\b|"
         r"\b(?:slides?|pages?|pp?\.?)\s*(?:#|nos?\.?)?\s*(?:\d|[ivx]+\b|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b)|"
         r"\b\d+(?:st|nd|rd|th)\s+(?:page|slide)|"
-        r"第.{0,10}[页张]|只限|只(?:有|允许|能|在|对|可|用)|仅|限于|例外|不准|禁止|不许|不得|但|取消|"
+        r"适用范围|范围为|范围是|限[定制]|(?<!原稿)(?<!整册)[0-9一二三四五六七八九十]\s*[页张](?!原稿|幻灯片|演示文稿)|第.{0,10}[页张]|只限|只(?:有|允许|能|在|对|可|用)|仅|限于|例外|不准|禁止|不许|不得|但|取消|"
         r"除外|禁用|不允|忽略|不要|不可|不能|不应|切勿|严禁|跳过|例句|示例|范例|附录|封面|末页|首页|"
         r"[:：?？]|\bfor\s+(?:the\s+)?(?:\w+\s+){0,3}(?:page|slide)s?\b|例示|除非|除了|其余|部分页面|奇数页|偶数页|无页码|停用",raw,re.I))
 

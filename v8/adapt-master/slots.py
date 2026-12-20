@@ -152,8 +152,9 @@ def inherited(slide, cfg, i):
             require(not el.xpath(".//a:r|.//a:br|.//a:hlinkClick|.//a:hlinkMouseOver|.//a:t[not(parent::a:fld)]"),
                     f"slide {i}: decorated slide-number placeholder needs review")
             if not el.xpath(".//a:fld"):
-                require(bool(cfg.get("master_number_basis")),
-                        f"slide {i}: no unambiguous whole-deck permission to inherit master numbering")
+                grant=cfg.get("number_grants",{}).get(str(i),{})
+                require(grant.get("basis") and grant.get("layout") in (None,layout.name),
+                        f"slide {i}: empty number slot, no verified permission for this slide and layout to inherit from master")
         slide.shapes.clone_placeholder(base)
         ph = slide.placeholders[base.placeholder_format.idx]
         if kind == P.FOOTER:

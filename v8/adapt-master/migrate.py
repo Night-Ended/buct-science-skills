@@ -14,27 +14,44 @@ def store(p,obj):
     p.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding="utf-8")
     return p
 
-def number_clearance(task, order):
+def number_clearance(task, order, page=None):
     """Only a scoped, affirmative instruction may enable an empty layout slot."""
     if order.get("page_numbers") is not True:
         return None
     import re
     empty = (r"(?:(?:the )?layout has an empty (?:slide )?number (?:slot|placeholder)|"
-             r"(?:the )?(?:layout )?(?:slide )?number (?:slot|placeholder) is (?:completely |entirely )?(?:blank|empty))")
-    take = (r"(?:you (?:may|can) )?(?:inherit|use) (?:the )?(?:sole|only|unique) "
+             r"(?:the )?(?:layout )?(?:slide )?number (?:slot|placeholder)(?: on (?:the )?(?:assigned |target )?layout)? is (?:completely |entirely )?(?:blank|empty))")
+    take = (r"(?:you (?:may|can|must|should) )?(?:inherit|use) (?:the )?(?:sole|only|unique) "
             r"(?:(?:live|dynamic) )?(?:slide )?number field from (?:the |that |its )?"
-            r"(?:target |corresponding |parent )?(?:slide )?master")
+            r"(?:own |target |corresponding |parent )?(?:slide )?master")
     english = rf"(?:{take} (?:when|if) {empty}|(?:only )?(?:when|if) {empty},? {take})"
     from evidence import whole_order, limited
     if not whole_order(order):
         return None
     vacant=r"(?:当|若|如果|仅当|只有)?版式(?:的)?页码(?:占位符|槽位?)(?:完全|全部)?(?:为空|空白)(?:时)?"
-    approval=r"(?:才)?(?:明确)?(?:允许|可|可以|授权|应|必须|要求)(?:并要求)?"
+    approval=r"(?:才)?(?:明确)?(?:允许|可|可以|授权|应|必须|要求)(?:(?:并|且)要求)?"
     master=r"(?:该版式|其|它|该页)?(?:所属|对应|目标)?(?:的)?母[板版]"
     field=r"唯一(?:的)?(?:原生)?(?:动态)?页码字段"
     action=r"(?:继承|使用|取用|沿用|借用)"
     chinese=(rf"{vacant}[，,]?{approval}(?:从{master}{action}|{action}(?:自|从)?{master}的?)"
              rf"{field}(?:[，,](?:仍用|保持|沿用|保留)原(?:有)?(?:槽位|位置)(?:不变)?)?")
+    # Optional single-page form binds a literal page AND the exact assigned layout.
+    names=order.get('layouts') or []
+    single=None
+    if type(page) is int and 1<=page<=len(names) and names[page-1].strip():
+        label=re.escape(names[page-1])
+        single=(rf"第\s*{page}\s*页(?:的)?“{label}”版式(?:若|当|如果)页码(?:槽位?|占位符)"
+                rf"(?:完全)?(?:为空|空白)(?:时)?[，,]?{approval}(?:从{master}{action}|{action}{master}的?){field}。?")
+    direct=re.compile(r"第\s*(\d{1,4})\s*(?:至|到|–|-)\s*(\d{1,4})\s*页(?:须|必须|应)(?:直接)?"
+                      r"(?:沿用|使用)各自版式的(?:动态)?页码字段。?")
+    safe_note=re.compile(
+        r"(?:(?:this )?inheritance is (?:expressly |explicitly )?(?:permitted|authorized)|"
+        r"(?:if (?:any requirement|this) cannot be met, )(?:stop|halt)(?: before final delivery)?"
+        r"(?: and (?:identify|report) the (?:page|slide), layout and (?:conflict|reason))?|"
+        r"(?:never|do not) (?:insert|add|use) static (?:slide )?numbers?"
+        r"(?:, use another slot or change protected content)?|"
+        r"(?:禁止|不得)(?:用|使用|插入)静态数字(?:、改用其他位置或覆盖现有内容)?)"
+        r"[。.]?",re.I)
     # Only exempt fully recognized protections against overwriting or faking labels.
     protection=re.compile(
         r"(?:(?:固定|已有|原有)?(?:审核)?文字(?:不可|不得)覆盖|"
@@ -46,13 +63,18 @@ def number_clearance(task, order):
             return None
         clauses = [s.strip() for s in re.split(r"(?<=[。！？])|(?<=[.!?])\s+|\n+",raw) if s.strip()]
         matches = [s for s in clauses if re.fullmatch("(?:"+english+"|"+chinese+")[。.]?",s,re.I)]
-        if len(matches)!=1:
+        local=[s for s in clauses if single and re.fullmatch(single,s)]
+        if len(matches)+len(local)!=1:
             return None
+        quote=(local or matches)[0]
         # Check the original paragraph before sentence splitting destroys abbreviations.
         if re.search(r"(?i)\b(?:pp?\.|pages?|slides?)\s*(?:#\s*)?\d|[:：?？]",raw):
             return None
         for clause in clauses:
-            if clause==matches[0]:
+            if clause==quote or safe_note.fullmatch(clause):
+                continue
+            span=direct.fullmatch(clause)
+            if local and span and 1<=int(span[1])<=int(span[2])<=len(names) and not int(span[1])<=page<=int(span[2]):
                 continue
             if re.fullmatch(r"For split measurements only, allow up to \d+ pt extra right inset in body placeholders\.",clause):
                 continue
@@ -60,7 +82,7 @@ def number_clearance(task, order):
             scope=" ".join(x for x in parts if not protection.fullmatch(x.strip()))
             if limited(scope) or re.search(r"\binherit\w*|继承|母[版板]页码|不使用|不显示|禁止|锁定|撤销|不添加|不设|勿|别加|不加|不填|不补|不予|保留空白|保持空白",scope,re.I):
                 return None
-        return matches[0]
+        return quote
     quote=locate(task)
     if not quote or ("instruction" in order and locate(order["instruction"])!=quote):
         return None
@@ -189,7 +211,14 @@ def run(root,output,adapter=None,citations=None):
     store(ev/'options.json',choices)
     chosen=[0]*count
     config={k:order[k] for k in ('title_steps','body_steps','table_steps','footer','page_numbers') if k in order}
-    config['master_number_basis']=number_clearance(task,order)
+    # Pass only the indexed authorizations into the composition step.
+    config['number_grants']={}
+    if order.get("page_numbers"):
+        for idx in range(1,count+1):
+            basis=number_clearance(task,order,idx)
+            if basis:
+                config['number_grants'][str(idx)]=dict(basis=basis,
+                    layout=order['layouts'][idx-1] if order.get('layouts') else None)
     config.update(source=str(src),replace_samples=order.get('replace_samples',order.get('replace_template_demo',False)))
     if 'body_inset_limit_pt' in order:
         config['body_inset_limit_pt']=order['body_inset_limit_pt']
@@ -228,7 +257,7 @@ def run(root,output,adapter=None,citations=None):
                 where=record['numbering']
                 require(where in ('master','layout'),'no provenance for page number')
                 observed.append(dict(page=j+1,layout=slide.slide_layout.name,field_source=where,
-                    basis=config['master_number_basis'] if where=='master' else None,**note))
+                    basis=config['number_grants'][str(j+1)]['basis'] if where=='master' else None,**note))
         store(ev/'page-fields.json',observed)
     require(audit['output']==digest(source),'chosen chart version does not match migration record')
     warnings.extend(notes)

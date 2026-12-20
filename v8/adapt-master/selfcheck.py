@@ -27,6 +27,16 @@ def check():
     assert not enabled(zh, rules={'allow_master_number':False})
     assert not enabled(en, layouts=[{'lock':True}])
     assert enabled(zh+'不得覆盖已有文字或其他字段。')==zh
+    assert not enabled(zh+'适用范围为2-4页。')
+    scoped='第 2 页的“数据”版式若页码槽完全为空，允许从所属母版继承唯一动态页码字段。'
+    work=dict(page_numbers=True,layouts=['数据','数据','图示'],instruction=scoped)
+    assert number_clearance(scoped,work,2)==scoped
+    for page in (1,3,0,None):
+        assert not number_clearance(scoped,work,page)
+    assert not number_clearance(scoped,dict(work,layouts=['数据','其他','图示']),2)
+    assert not number_clearance(scoped,dict(work,allowed_slides=[1]),2)
+    contradict=scoped+'第 1 至 2 页必须直接沿用各自版式的动态页码字段。'
+    assert not number_clearance(contradict,dict(work,instruction=contradict),2)
     from evidence import inset_permission
     def allowed(t,**rules):
         try:
