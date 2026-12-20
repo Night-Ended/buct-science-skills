@@ -145,17 +145,20 @@ def propose(obj,evidence,permissions):
         if any(s.startswith(('category label touches bar:','overlapping chart labels:')) for s in evidence['issues']):
             changes['position']=['nextTo','low']
     lo,hi=evidence['minimum'],evidence['maximum']
-    if permissions['axis'] and lo is not None and hi is not None and lo<hi and (evidence.get('tight') or evidence.get('clipped')):
+    tight=set(evidence.get('tight',[]))
+    if evidence.get('resolved_clearance'):
+        tight.discard('min')
+    if permissions['axis'] and lo is not None and hi is not None and lo<hi and (tight or evidence.get('clipped')):
         values=[float(v) for s in c.series for v in s.values if v is not None]
         need(values and all(isfinite(x) for x in values+[lo,hi]),'nonfinite axis input')
         a,b=min(values),max(values)
         span=max(b,hi)-min(a,lo)
         margin=span*.14
         unit=c.value_axis.major_unit or 0
-        if a<lo or 'min' in evidence.get('tight',[]):
+        if a<lo or 'min' in tight:
             lower=floor((a-margin)/unit)*unit if unit else a-margin
             if isfinite(lower) and lower<lo:changes['min']=[lo,lower]
-        if b>hi or 'max' in evidence.get('tight',[]):
+        if b>hi or 'max' in tight:
             upper=ceil((b+margin)/unit)*unit if unit else b+margin
             if isfinite(upper) and upper>hi:changes['max']=[hi,upper]
     return changes

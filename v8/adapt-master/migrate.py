@@ -25,9 +25,22 @@ def number_clearance(task, order):
             r"(?:(?:live|dynamic) )?(?:slide )?number field from (?:the |that |its )?"
             r"(?:target |corresponding |parent )?(?:slide )?master")
     english = rf"(?:{take} (?:when|if) {empty}|(?:only )?(?:when|if) {empty},? {take})"
-    chinese = (r"(?:当|若|仅当|只有)?版式(?:的)?页码(?:占位符|槽位?)(?:完全)?(?:为空|空白)(?:时)?[，,]?"
-               r"(?:才)?(?:明确)?(?:允许|可)(?:从)?(?:使用|继承)?(?:所属|对应|目标)?母[板版]"
-               r"(?:继承|使用|的)?唯一(?:的)?(?:动态)?页码字段")
+    from evidence import whole_order, limited
+    if not whole_order(order):
+        return None
+    vacant=r"(?:当|若|如果|仅当|只有)?版式(?:的)?页码(?:占位符|槽位?)(?:完全|全部)?(?:为空|空白)(?:时)?"
+    approval=r"(?:才)?(?:明确)?(?:允许|可|可以|授权|应|必须|要求)(?:并要求)?"
+    master=r"(?:该版式|其|它|该页)?(?:所属|对应|目标)?(?:的)?母[板版]"
+    field=r"唯一(?:的)?(?:原生)?(?:动态)?页码字段"
+    action=r"(?:继承|使用|取用|沿用|借用)"
+    chinese=(rf"{vacant}[，,]?{approval}(?:从{master}{action}|{action}(?:自|从)?{master}的?)"
+             rf"{field}(?:[，,](?:仍用|保持|沿用|保留)原(?:有)?(?:槽位|位置)(?:不变)?)?")
+    # Only exempt fully recognized protections against overwriting or faking labels.
+    protection=re.compile(
+        r"(?:(?:固定|已有|原有)?(?:审核)?文字(?:不可|不得)覆盖|"
+        r"(?:不得|不可|禁止)覆盖(?:已有|原有|固定)?(?:文字|文本)(?:或其他字段)?|"
+        r"(?:也)?(?:不得|不可|禁止)(?:另加|另设|添加)(?:静态数字|静态页码|页码)(?:或改成静态数字)?|"
+        r"(?:never|do not) replace it or add a second number elsewhere)",re.I)
     def locate(raw):
         if not isinstance(raw,str):
             return None
@@ -38,23 +51,16 @@ def number_clearance(task, order):
         for clause in clauses:
             if clause==matches[0]:
                 continue
-            if re.search(r"\b(?:inherit\w*|except\w*|unless|excluding|however|override\w*|instead|ignore|prohibit\w*|forbid\w*|only on)\b|"
-                         r"\b(?:no|not|never|without|restrict\w*|only)\b.*?(?:master|inherit|field)|"
-                         r"(?:number|field|master).*?\b(?:only|disable\w*|prohibit\w*)\b|"
-                         r"\b(?:do not|never|no)\b.*?(?:use|show|display|take|insert|enable|copy).*?number|"
-                         r"\b(?:do not|don't|never|cannot|can't|must not|may not)\s+(?:use|apply|copy|enable|allow|do)\b|"
-                         r"\b(?:skip|omit|exclude|only for|apart from|with the exception of)\b|"
-                         r"(?:不要|不可|不能|不应|切勿|严禁)(?:在|将|使用|套用|应用|这样|如此|照做)|(?:跳过|仅适用|只限|限于)|"
-                         r"继承|例外|禁止|不许|不得|但|取消|除外|仅限|禁用|不允许|忽略|(?:不要|不可|不能|不应).*(?:母版|母板|页码)",clause,re.I):
+            if re.fullmatch(r"For split measurements only, allow up to \d+ pt extra right inset in body placeholders\.",clause):
+                continue
+            parts=re.split(r"[，,]",clause.rstrip("。.!！"))
+            scope=" ".join(x for x in parts if not protection.fullmatch(x.strip()))
+            if limited(scope) or re.search(r"\binherit\w*|继承|母[版板]页码|不使用|不显示|禁止|锁定",scope,re.I):
                 return None
         return matches[0]
     quote=locate(task)
     if not quote or ("instruction" in order and locate(order["instruction"])!=quote):
         return None
-    for field in order:
-        if field not in {"page_numbers","instruction"} and re.search(
-               r"number|footer_rule|inherit|sldnum|页码|继承|exception|restriction|permission|policy|constraint|override|规则|限制|例外",field,re.I):
-            return None
     return quote
 
 

@@ -159,14 +159,45 @@ def separated_quantity(text, lines):
                 return True
     return False
 
+def whole_order(order):
+    """An unrecognized scalar or any nested rule prevents whole-deck edits."""
+    numbers={'count','seconds','master','body_inset_limit_pt'}
+    flags={'page_numbers','replace_samples','replace_template_demo','strict_contrast'}
+    text={'mode','starting','template','brand','footer','instruction'}
+    vectors={'durations','title_ids','title_steps','body_steps','table_steps'}
+    for k,v in order.items():
+        if k in numbers and type(v) in (int,float):continue
+        if k in flags and type(v) is bool:continue
+        if k in text and type(v) is str:continue
+        if k in vectors and type(v) is list and all(type(x) in (int,float) for x in v):continue
+        if k in ('layouts','allowed_layouts') and type(v) is list and all(type(x) is str for x in v):continue
+        return False
+    return True
+
+def limited(raw):
+    import unicodedata
+    raw=unicodedata.normalize('NFKC',raw).replace('’',"'")
+    return bool(re.search(
+        r"\b(?:except\w*|unless|excluding|however|override\w*|instead|ignore|prohibit\w*|forbid\w*|deny|denied|"
+        r"only|solely|just|apart from|skip|omit|exclude|restrict\w*|limit(?:s|ed)?|but|otherwise|"
+        r"no|not|never|without|don’t|don't|cannot|can't|disable\w*|unnumbered|example|sample|hypothetical|"
+        r"first|second|third|fourth|last|even|odd|appendix|cover|selected|certain)\b|"
+        r"\b(?:slides?|pages?|pp?\.?)\s*(?:#|nos?\.?)?\s*(?:\d|[ivx]+\b|one\b|two\b|three\b|four\b)|"
+        r"\b\d+(?:st|nd|rd|th)\s+(?:page|slide)|"
+        r"第.{0,10}[页张]|只限|只(?:有|允许|能|在|对|可|用)|仅|限于|例外|不准|禁止|不许|不得|但|取消|"
+        r"除外|禁用|不允|忽略|不要|不可|不能|不应|切勿|严禁|跳过|例句|示例|范例|附录|封面|末页|首页|"
+        r"例示|除非|除了|其余|部分页面|奇数页|偶数页|无页码|停用",raw,re.I))
+
 def inset_permission(task,order):
-    # Opt in through the work order and its full, verbatim instruction.
     cap=order.get('body_inset_limit_pt')
     if cap is None:return 0
     need(type(cap) is int and 1<=cap<=96,'invalid body inset limit')
     token=f'For split measurements only, allow up to {cap} pt extra right inset in body placeholders.'
-    need(task==order.get('instruction') and task.endswith('\n'+token),'unconfirmed body inset permission')
-    need(not re.search(r'(?i)\b(?:indents?|margins?|insets?|padding|spacing|reflow|typography|unchanged layout|fixed layout)\b|[\u3400-\u9fff]',task[:-len(token)]),'review conflicting or unclear typography instruction')
+    lines=task.rstrip().splitlines()
+    need(task==order.get('instruction') and lines and lines[-1]==token,'unconfirmed body inset permission')
+    context='\n'.join(lines[:-1])
+    need(whole_order(order) and not limited(context),'review body inset scope')
+    need(not re.search(r'(?i)\b(?:indents?|margins?|insets?|padding|spacing|reflow|typography|unchanged layout|fixed layout|lock\w*|frozen|freeze|position\w*|fixed|dimensions?)\b|[\u3400-\u9fff]',context),'review conflicting or unclear typography instruction')
     return cap
 
 def earlier_break(page,area,ph,cap):

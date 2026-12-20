@@ -140,7 +140,7 @@ def reduce_or_change(candidates, index, order, notices):
     row=candidates[index]
     changed=False
     for key,spec in row["slots"].items():
-        if key not in notices or "pt" not in spec:
+        if key not in notices:
             continue
         note=notices[key]
         if isinstance(note,dict) and note.get('action')=='earlier_break':
@@ -148,6 +148,8 @@ def reduce_or_change(candidates, index, order, notices):
             spec['extra_inset_pt']=note['extra_pt']
             spec['inset_checked']=True
             changed=True
+            continue
+        if not spec.get("pt"):
             continue
         spec.pop('extra_inset_pt',None)
         steps=order.get(spec["kind"]+"_steps",[])

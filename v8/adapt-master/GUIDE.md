@@ -69,3 +69,5 @@ python3 -B "$S/migrate.py" --order /app/work/extra.json --output /app/work/trial
 工单的 page_numbers 须设为布尔真。程序从每页实际版式取原生 slidenum。模板明确禁用、含混合文字或错误字段时，按错误所指的页面和版式核对原件。仅当版式页码槽完全空白、位置有效，且用户明确授权时，才可沿该版式所属母版取唯一动态字段。支持限定句式，例如“当版式的页码占位符为空时，允许继承所属母版的唯一动态页码字段。”或“When the layout has an empty number slot, use the only number field from the master.”。若工单另有 instruction，须在其中核到相同原句。先人工核实全篇，脚本无法识别任意指代、附加条件或语义冲突。不得代用户添加上述句子。只有部分页面获准时，暂停处理需要继承的页面，列出限制。检查 evidence/page-fields.json 及 content_map 中的 page_number，对照字段来源、原句、槽位和导出结果。可在副本插入一页再用演示软件复导，检查后续页码是否随页序变化。
 
 原文量值跨行时优先保留字号及数据。可选 body_inset_limit_pt 为 1 到 96 之间的整数。仅当原始英文任务与 instruction 全文相同、没有其他版面限制，且最后单独一行明确写有对应数值的许可，才启用有限右内边距试排。例如用户原句为“For split measurements only, allow up to 12 pt extra right inset in body placeholders.”时上限取 12。没有许可就省略此键。实际改动还受槽宽限制，复导后检查文字、换行和溢出。脚本不保证所有量纲或复杂排版均可识别。
+
+两类可选操作都按整册判断。请先核对是否有限页、否决、嵌套规则及额外工单字段。脚本对不在支持清单内的字段保守停用，复杂许可须人工核实。原稿文字框中已有活动字段（含页码）、计算公式、链接、动画、带内容的插图备注等不能无损转写时，保留原件并报告。上述页码继承针对目标模板。低值标签经复导确认净距充足时保留轴界，可在 resolved_clearance 复核。

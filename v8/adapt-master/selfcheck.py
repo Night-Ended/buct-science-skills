@@ -17,6 +17,48 @@ def check():
                       '不可在第二页使用。','仅适用于附录。','禁止继承。',rule):
             assert not enabled(rule+' '+extra)
     assert not enabled('Use live page numbers.')
+    for tail in ('Apply this to slide 2 only.', 'Slide 1 must remain unnumbered.',
+                 '仅第 2 页可用。', '仅限扉页。', 'Just for the first slide.', 'Except page 3.'):
+        assert not enabled(en+' '+tail)
+    assert not enabled(en, allowed_slides=[2])
+    assert not enabled(zh, rules={'allow_master_number':False})
+    assert not enabled(en, layouts=[{'lock':True}])
+    assert enabled(zh+'不得覆盖已有文字或其他字段。')==zh
+    from evidence import inset_permission
+    def allowed(t,**rules):
+        try:
+            return inset_permission(t,dict(instruction=t,body_inset_limit_pt=12,**rules))
+        except ValueError:
+            return False
+    line='For split measurements only, allow up to 12 pt extra right inset in body placeholders.'
+    ok='Move the slides.\n'+line+'\n'
+    assert allowed(ok)==12
+    assert not allowed(ok,constraints={'allow_inset':False})
+    for prefix in ('For slide 2 only:', 'Slide 3:', 'Keep margins unchanged.', 'Except appendix.', '仅限第一页。'):
+        assert not allowed(prefix+'\n'+line)
+    from planner import reduce_or_change
+    spec={'kind':'body'}
+    candidate={'slots':{'2':spec}}
+    assert reduce_or_change([candidate],0,{}, {'2':dict(action='earlier_break',extra_pt=4)})==0
+    assert spec['extra_inset_pt']==4 and 'pt' not in spec
+    from pptx import Presentation
+    from pptx.util import Inches
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from axis_review import propose
+    d=Presentation()
+    page=d.slides.add_slide(d.slide_layouts[6])
+    data=CategoryChartData()
+    data.categories=['P','Q','R']
+    data.add_series('Mass',[5,32,43])
+    obj=page.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED,0,0,Inches(5),Inches(4),data)
+    ax=obj.chart.value_axis
+    ax.minimum_scale,ax.maximum_scale,ax.major_unit=0,100,10
+    ev=dict(minimum=0,maximum=100,tight=['min'],issues=[],value_axis=dict(verified=True))
+    scope=dict(axis=True,labels=False)
+    assert 'min' in propose(obj,ev,scope)
+    ev['resolved_clearance']=dict(gap_pt=5)
+    assert not propose(obj,ev,scope) and ev['tight']==['min']
     print('Scoped number inheritance checks passed.')
     from ticks import parse_number,percent_title
     from decimal import Decimal
