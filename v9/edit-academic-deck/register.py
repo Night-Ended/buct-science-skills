@@ -72,9 +72,9 @@ def authorize(src, order, task, register, log):
     return page
 
 
-def receipt_scope(rows,release,receipts):
+def receipt_scope(rows,release,receipts,roster=None):
     """Only accept a single issued ledger section, with one clear release heading."""
-    need(not re.search(r'\b(?:withdraw\w*|retract\w*|revok\w*|void\w*|supersed\w*|pending|expired|cancel\w*|invalid\w*|unapproved|not\s+(?:yet\s+)?(?:approved|issued|signed|authorized|confirmed|valid|accepted)|no approval|rejected|provisional|unissued|unauthorized|unsigned|unconfirmed|tentative|unverified|on hold)\b|待签发|待签|未批准|未核准|未生效|未通过|未发布|待确认|待批|尚未|暂定|未签|未授权|撤销|撤回|作废|未签发|待审|取消|失效|废止',
+    need(not re.search(r'\b(?:withdraw\w*|retract\w*|revok\w*|void\w*|supersed\w*|pending|expired|cancel\w*|invalid\w*|unapproved|draft|not\s+(?:yet\s+)?(?:approved|issued|signed|authorized|confirmed|valid|accepted)|no approval|rejected|provisional|unissued|unauthorized|unsigned|unconfirmed|tentative|unverified|on hold)\b|草稿|草案|待签发|待签|未批准|未核准|未生效|未通过|未发布|待确认|待批|尚未|暂定|未签|未授权|撤销|撤回|作废|未签发|待审|取消|失效|废止',
                        ' '.join(rows),re.I),'register has withdrawal or ambiguous status')
     indexes=[i for i,t in enumerate(rows) if has(t,release)]
     start=single(indexes,'release missing or ambiguous in register')
@@ -98,6 +98,21 @@ def receipt_scope(rows,release,receipts):
             need(not re.search(r'(?:release|revision|approved|issued|签发版本|批准|版次)\s*[:/：]?\s*[A-Z_-]*\d|\b[A-Z]+-?\d+\s+(?:approved|issued|rejected)\b',scan,re.I),
                  'multiple releases or inconsistent receipt attribution')
         original=rows[line]
+        pattern=''.join(r'\d+' if i%2 else re.escape(v)
+                        for i,v in enumerate(re.split(r'(\d+)',release)))
+        codes=re.findall(r'(?<![A-Za-z0-9_-])'+pattern+r'(?![A-Za-z0-9_-])',
+                         ' '.join(rows[start+1:line+1]),re.I)
+        need(not codes,'other version in receipt section')
+        record=original.rsplit('/',1)[-1].strip()
+        need(has(record,receipt),'receipt not in issued roster')
+        active=r'(?:approved|signed|issued|已签发|已批准)'
+        record=re.sub(r'\s+(?:(?:status|状态)\s*[:：=]\s*)?[(（]?'+active+r'[)）]?$','',record,flags=re.I)
+        family=''.join(r'\d+' if i%2 else re.escape(v)
+                       for i,v in enumerate(re.split(r'(\d+)',receipt)))
+        for code in re.split(r'[\s,，、]+',record):
+            need(code in roster if roster is not None else re.fullmatch(family,code),
+                 'unknown receipt status or attribution')
+
         if re.search(r'(?i)\b(?:status|condition)\s*[:=]|状态[：:]',original):
             need(re.fullmatch(r'(?:approved|issued|signed|已签发|已批准)',
                               re.split(r'(?i)\b(?:status|condition)\s*[:=]|状态[：:]',original)[-1].strip(),re.I),
@@ -126,7 +141,7 @@ def contextual_reference(fragment,run,rows,register,page,receipt):
          'unverified adjacent register citation')
 
 
-def bind_register(path, task, headings, block, run, axis, release, receipts, sources):
+def bind_register(path, task, headings, block, run, axis, release, receipts, sources, roster):
     with fitz.open(path) as pdf:
         p=locate_page(task,path.name)
         need(p<=len(pdf),'register page outside document')
@@ -137,7 +152,7 @@ def bind_register(path, task, headings, block, run, axis, release, receipts, sou
     # Use the complete matrix, including labels and units, not just a nearby number.
     actual=rows[header+1:header+1+len(flattened)]
     need(list(map(compact,flattened))==list(map(compact,actual)),'table and register matrix disagree')
-    release_line=receipt_scope(rows,release,receipts)
+    release_line=receipt_scope(rows,release,receipts,roster)
     sources.append(f'{path.name} p. {p} line {release_line} release {release}')
     sources.append(f'{path.name} p. {p} lines {header+1}-{header+1+len(flattened)} ({run}, {axis})')
     return p,header
@@ -197,7 +212,7 @@ def plan(src,w,task,register,log):
     key=dict(release=release,run=run,metric=metric,series=group,category=category,unit=unit)
     matched=[r for r in rows if all(r[field]==val for field,val in key.items())]
     p,head=bind_register(register,task,grid[0],grid[1:],run,axis,release,
-                         [x['receipt'] for x in matched],sources)
+                         [x['receipt'] for x in matched],sources,{r['receipt'] for r in rows})
     need(re.search(re.escape(register.name)+r'\s*p[.]?\s*'+str(p)+r'\b',source,re.I),'slide register page differs')
     j=series.index(group);i=cats.index(category)
     old=grid[i+1][j+1]

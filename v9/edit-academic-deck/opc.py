@@ -136,6 +136,21 @@ def check_formulas(xl, wk, sheet, addr):
                      'dependent formula: '+loc)
 
 
+def same_reading(stored, cached, target):
+    a,b=number(stored),number(cached)
+    if a==b:
+        return True
+    if target:
+        return False
+    # A chart cache may use the shortest round-trip decimal and the sheet
+    # may serialize the very same binary64 value with 16 significant digits.
+    # Reject even a one-ULP change. Do not touch the non-target spelling.
+    import math
+    val=float(b)
+    return (math.isfinite(val) and val==float(a) and
+            a==Decimal(format(val,'.16g')) and b==Decimal(str(val)))
+
+
 def series_values(pkg, part, ref, change, verify=False):
     key = pkg.target(part, "chart", ref.get(RID))
     graph = pkg.xml(key)
@@ -199,7 +214,7 @@ def series_values(pkg, part, ref, change, verify=False):
         need(cell.get("t", "n") == "n", "numeric cells only")
         value = one(xp(cell, "./x:v"))
         cached = one(xp(pt, "./c:v"))
-        need(number(value.text) == number(cached.text), "stale workbook/cache")
+        need(same_reading(value.text, cached.text, j==index), "stale workbook/cache")
         if j == index:
             need(
                 addr == change["cell"]
