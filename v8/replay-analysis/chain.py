@@ -33,15 +33,16 @@ def left_lookup(left, right, keys, add, require_match=True, *, locations=None, t
         lookup[k] = row
     conflicts = {k: [] for k, records in positions.items() if len(records) > 1}
     if conflicts:
+        from source import short_id
         for index, row in enumerate(left, 1):
             k = key(row)
             if k in conflicts:
-                conflicts[k].append(dict(record=index, sample=row.get("id")))
+                conflicts[k].append(dict(record=index, sample=short_id(row.get("id"))))
         facts, excess = [], 0
         for k, affected in conflicts.items():
             records = positions[k]
             excess += len(affected) * (len(records)-1)
-            facts.append(dict(key=dict(zip(keys, k)), lookup_records=records,
+            facts.append(dict(key=dict(zip(keys, map(short_id,k))), lookup_records=records,
                               csv_first_lines=[locations[j-1] for j in records] if locations else None,
                               affected=affected))
         data = dict(table=table, conflicts=facts, left=len(left),

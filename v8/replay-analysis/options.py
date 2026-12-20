@@ -4,7 +4,7 @@ import math
 from collections import Counter
 from pathlib import Path
 from statistics import mean, quantiles
-from source import load, numeric_at, location, short_id
+from source import load, numeric_at, location, short_id, markdown
 from contract import parse
 
 
@@ -96,7 +96,7 @@ def direct_rows(fact, mirror, plan, source, refs, is_missing):
         fingerprint = json.dumps({k:v for k,v in raw.items() if k!=locator}, sort_keys=True, allow_nan=False)
         if sid in seen:
             if remove is None or seen[sid][0] != fingerprint:
-                raise ValueError(f"conflicting or unapproved repeated identifier {sid!r} at records {seen[sid][1]}, {i}")
+                raise ValueError(f"conflicting or unapproved repeated identifier {short_id(sid)!r} at records {seen[sid][1]}, {i}")
             duplicates.append(dict(id=sid, kept=seen[sid][1], excluded=i, locator=r.get("locator")))
             continue
         seen[sid] = (fingerprint,i)
@@ -188,7 +188,7 @@ def describe_extra(extra):
     if "sensitivity" in extra:
         lines.append("Inclusive quartiles and 1.5 IQR fences. The primary analysis retains every observed value.")
         for s in extra["sensitivity"]["groups"]:
-            g=str(s["group"]).replace("<","&lt;").replace(">","&gt;")
+            g=markdown(s["group"])
             msg=s["status"]
             if "flagged" in s:
                 msg=f"{len(s['flagged'])} flagged. Inside fences n={s['n_inside']}, mean={s['mean_inside']:.6g}."
@@ -198,8 +198,7 @@ def describe_extra(extra):
         if "reason" in t:
             lines.append("Welch contrast not estimated. "+t["reason"]+".")
         else:
-            import html
-            a,b=[html.escape(str(g)) for g in t["groups"]]
+            a,b=[markdown(g) for g in t["groups"]]
             lo,hi=t["ci95"]
             lines.append(f"Independent readings assumed. Welch difference {a} minus {b} = {t['difference']:.6g} "
                          f"(95% CI {lo:.6g} to {hi:.6g}), df={t['df']:.6g}, two-sided p={t['p_two_sided']:.6g}.")

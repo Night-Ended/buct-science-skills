@@ -1,6 +1,5 @@
 """python pipeline.py plan.json input_directory new_output_directory"""
 import json
-import html
 import re
 import math
 import sys
@@ -15,7 +14,7 @@ from matplotlib import pyplot as plt
 from PIL import Image
 from chain import Run, left_lookup
 from contract import parse, digest, checked_plan, PlanError, verify_links
-from source import load, missing_test, numeric_at, location
+from source import load, missing_test, numeric_at, location, markdown
 
 
 class NoGroupMeans(ValueError):
@@ -263,7 +262,7 @@ def verify_plot(stats, d, metric=None, unit=None):
 
 
 def label(value):
-    return html.escape(_text(value)).replace("|","&#124;").replace("*","&#42;").replace("_","&#95;")
+    return markdown(_text(value))
 
 
 def distinct_values(stats):

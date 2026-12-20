@@ -99,6 +99,9 @@ def checked_plan(path, source):
                 stop(role+".columns."+key, f"missing required field mapping for {name}")
         if any(not text(v) for v in cols.values()) or len(set(cols.values())) != len(cols):
             stop(role+".columns", f"empty or repeated column mapping for {name}")
+    metric = p.get("metric", p["fact"]["columns"]["value"])
+    if not text(metric) or any(ord(c)<32 for c in metric):
+        stop("metric", "required nonempty single-line label")
     return p
 
 
@@ -251,9 +254,14 @@ def verify_delivery(inp, out, envelope):
                 bound[rel]=v
                 current[str(out/rel)] = v
     need(set(bound)==set(files)-{"chain/stages.jsonl"},"unlogged chain output")
+    withheld = []
+    if pending:
+        withheld.append("Welch contrast not estimated. "+result["extras"]["inference"]["reason"])
+    if not failed:
+        need(envelope["exceptions"] == withheld, "missing or inconsistent inference disclosure")
     if failed:
         reason = records[-1]["reason"]
-        need(envelope["exceptions"] in ([reason], [records[-1]["error"]+": "+reason]),
+        need(envelope["exceptions"] in ([reason]+withheld, [records[-1]["error"]+": "+reason]+withheld),
              "failed stage and exception differ")
         if records[-1]["name"]=="clean" and reason.startswith("mirror mismatch before cleaning "):
             from options import mirror_issue

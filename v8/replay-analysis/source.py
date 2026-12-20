@@ -63,6 +63,15 @@ def measurement(value):
     return y
 
 
+def markdown(value):
+    """Render as inline text. Preserve the original separately in the data files."""
+    import html
+    text = html.escape(str(value))
+    for ch in ("|", "*", "_", "[", "]", chr(92), chr(96), "~", "$"):
+        text = text.replace(ch, f"&#{ord(ch)};")
+    return text
+
+
 def short_id(value):
     if type(value) in (int, str) and len(str(value)) <= 32 and str(value).isprintable():
         return value
