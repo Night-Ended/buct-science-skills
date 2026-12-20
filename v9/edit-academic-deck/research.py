@@ -1,5 +1,6 @@
 """Extract short structured reports with native text. Keep line and page evidence."""
 import fitz,re,csv,math
+from decimal import Decimal
 from bindings import need,unpack_chart
 from pptx.util import Pt
 from pptx.enum.shapes import PP_PLACEHOLDER as PH
@@ -83,7 +84,11 @@ def check_results(rows,table,axis):
     # Numeric statements naming a category and series must agree in reading order.
     for r in rows:
         text=r['quote']
-        values=list(re.finditer(r'(?<![a-zA-Z0-9])[+−-]?\d+(?:\.\d+)?',text))
+        token=r'(?<![A-Za-z0-9_.,+−/-])[+−-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?![0-9]|[.,][0-9])'
+        values=list(re.finditer(token,text))
+        need(not re.search(r'\d',re.sub(token,'',text)) and
+             not re.search(r'[<>≥≤≈±]|[+−–—/-]\s+(?:[.0-9])|\b(?:less|more|fewer|below|above|approximately|under|over)\s+(?:than\s+)?[.0-9]',text,re.I),
+             'ambiguous number, comparison, or separated sign in result')
         numbers=[m.group() for m in values]
         for val in values:
             need(re.match(r'\s*'+re.escape(unit[1])+r'(?=$|[ \t,;:!?。，、；：!?）)]|\.(?:\s|$))',text[val.end():]),
@@ -92,7 +97,7 @@ def check_results(rows,table,axis):
         categories=[line for line in table[1:] if re.search(r'(?<!\w)'+re.escape(line[0])+r'(?!\w)',text,re.I)]
         names=sorted((text.index(label),j) for j,label in enumerate(table[0][1:],1) if label in text)
         need(len(categories)==1 and len(numbers)==len(names) and re.search(r'(?<![A-Za-z])'+re.escape(unit[1])+r'(?![A-Za-z])',text),'inspect numeric context in results')
-        need(all(float(n.replace('−','-'))==float(categories[0][j]) for n,(_,j) in zip(numbers,names)),'printed statement vs table')
+        need(all(Decimal(n.replace('−','-'))==Decimal(categories[0][j]) for n,(_,j) in zip(numbers,names)),'printed statement vs table')
         r['matched_columns']=[j for _,j in names]
 
 def choose(p,two,required=None):

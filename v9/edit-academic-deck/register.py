@@ -2,7 +2,7 @@
 import csv
 import re
 import fitz
-from permission import require_roles,locate_page
+from permission import require_roles,locate_page,page_scope
 from openpyxl.utils import get_column_letter, range_boundaries
 from bindings import cells, need, unpack_chart
 from editplan import single
@@ -65,10 +65,49 @@ def authorize(src, order, task, register, log):
     need(page_ids and {int(a or b) for a,b in page_ids}=={page},'check referenced slide')
     need(not re.search(r'\b(?:disregard|ignore|reject\w*|hold\s+(?:this|the)|suspend\w*|provisional|invalidate\w*|cancel\w*|revoke\w*|withdraw\w*|pending|except|unless|freeze|prohibit\w*|denied|supersede\w*)\b|撤回|暂停|取消|除外|待批|禁止|不许|不准|暂缓|作废|失效|以此为准|忽略',task,re.I),
          'review exceptions to authorization')
+    page_scope(task,page)
     require_roles(task)
     need(not re.search(r"\b(?:do not|don't|never)\s+(?:make|change|update|edit|alter|revise|correct|apply)\b(?![^.\n]{0,24}\b(?:axis|axes|scale|layout|styles|formula|non-target|other)\b)|(?:不再|不应|勿|不可|不得|不要)(?:修改|更正|改动|处理)(?:该|本|此)",task,re.I),
          'additional limits require review')
     return page
+
+
+def receipt_scope(rows,release,receipts):
+    """Only accept a single issued ledger section, with one clear release heading."""
+    need(not re.search(r'\b(?:withdraw\w*|retract\w*|revok\w*|void\w*|supersed\w*|pending|expired|cancel\w*|invalid\w*|unapproved|not approved|rejected)\b|撤销|撤回|作废|未签发|待审|取消|失效|废止',
+                       ' '.join(rows),re.I),'register has withdrawal or ambiguous status')
+    indexes=[i for i,t in enumerate(rows) if has(t,release)]
+    start=single(indexes,'release missing or ambiguous in register')
+    heading=rows[start]
+    need(re.search(r'[/：:]\s*'+re.escape(release)+r'\s*$',heading) and
+         re.search(r'(?:release|register|amendment|revision|slips?|issued|correction|签发|订正|校订|校正|复核|更正|修订|勘误|版本|登记)',heading,re.I),
+         'require one explicit release header')
+    for receipt in receipts:
+        line=single((i for i,t in enumerate(rows) if has(t,receipt)),
+                    'unregistered or duplicate receipt '+receipt)
+        need(line>start and len(re.findall(r'(?<![\w-])'+re.escape(receipt)+r'(?![\w-])',rows[line]))==1,
+             'receipt not uniquely in requested release')
+        # The short register format has one roster below the release heading.
+        # Another release/approval line cannot be interpreted as its continuation.
+        for entry in rows[start+1:line+1]:
+            need(not re.search(r'(?:release|revision|approved|issued|签发版本|批准|版次)\s*[:/：]?\s*[A-Z_-]*\d|[/：:]\s*[A-Z][A-Z_-]*\d+\s*$|\b[A-Z]+-?\d+\s+(?:approved|issued|rejected)\b',entry,re.I),
+                 'multiple releases or inconsistent receipt attribution')
+    return start+1
+
+
+def contextual_reference(fragment,run,rows,register,page,receipt):
+    ids={v['run'] for v in rows}|{v['receipt'] for v in rows}
+    need(not any(has(fragment,k) for k in ids if k not in {run,receipt}),
+         'different explicit run or receipt in the linked reading')
+    # Also catch an uncatalogued run from the same identifier family.
+    pieces=re.split(r'(\d+)',run)
+    if len(pieces)>1:
+        family=''.join(r'\d+' if i%2 else re.escape(v) for i,v in enumerate(pieces))
+        unknown=re.findall(r'(?<![A-Za-z0-9_-])'+family+r'(?![A-Za-z0-9_-])',fragment,re.I)
+        need(all(v==run for v in unknown),'uncatalogued or conflicting run')
+    links=re.findall(r'([\w.-]+[.]pdf)(?:\s+p[.]?\s*(\d+))?',fragment,re.I)
+    need(all(name==register.name and p==str(page) for name,p in links),
+         'unverified adjacent register citation')
 
 
 def bind_register(path, task, headings, block, run, axis, release, receipts, sources):
@@ -82,9 +121,8 @@ def bind_register(path, task, headings, block, run, axis, release, receipts, sou
     # Use the complete matrix, including labels and units, not just a nearby number.
     actual=rows[header+1:header+1+len(flattened)]
     need(list(map(compact,flattened))==list(map(compact,actual)),'table and register matrix disagree')
-    need(sum(has(t,release) for t in rows)==1,'release missing or ambiguous in register')
-    for receipt in receipts:
-        need(sum(has(t,receipt) for t in rows)==1,'unregistered or duplicate receipt '+receipt)
+    release_line=receipt_scope(rows,release,receipts)
+    sources.append(f'{path.name} p. {p} line {release_line} release {release}')
     sources.append(f'{path.name} p. {p} lines {header+1}-{header+1+len(flattened)} ({run}, {axis})')
     return p,header
 
@@ -192,6 +230,7 @@ def plan(src,w,task,register,log):
                 sep=r'(?<!\d)[.](?=\s|$)|[,;，；。\n]'
                 fragment=re.split(sep,para.text[:m.start()])[-1]+' '+re.split(sep,para.text[m.end():])[0]
                 if not (has(fragment,category) and has(fragment,group)):continue
+                contextual_reference(fragment,run,rows,register,p,row['receipt'])
                 need(unique(fragment,series,'reading series')==group and unique(fragment,cats,'reading category')==category,
                      'conflicting measurement in a clause')
                 need(not re.search(r'\b(?:no|not|limit|reference|predicted|never|target|control)\b|对照|未测|不是|预测|限值|旧批',fragment,re.I),

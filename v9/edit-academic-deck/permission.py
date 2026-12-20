@@ -49,3 +49,30 @@ def locate_page(text,name):
     refs+=re.findall(r'(?:\bpage\s*|第\s*)([1-9]\d*)\s*(?:页|of|in)\s*(?:the\s+)?'+re.escape(name),text,re.I)
     need(len(set(refs))==1,'identify physical register page')
     return int(refs[0])
+
+
+def page_scope(text, page):
+    """Veto conflicting negative instructions before considering positive clauses."""
+    flag = r"\b(?:do not|not|no|never|don't|cannot|can't|mustn't|mayn't|without|except|deny|forbid\w*|prohibit\w*|disallow\w*|unable|refuse\w*|refrain|avoid|unchanged|untouched|intact|unmodified|as.is|read.only|locked|frozen|immutable|protected|uneditable|unavailable|restricted|cancel\w*|revoke\w*|unapproved|exclude\w*)\b|禁止|不能|不准|不得|不再|不许|不可|不应|请勿|不要|不改|勿动|不动|勿改|原样|锁定|保护|不变|冻结|未经允许|未获授权|只读"
+    whole = r'\b(?:slides?|pages?|presentation|deck|file|document|anywhere|anything|nothing|changes?|modifications?|edits?|revisions?|editing|corrections?|updates?|authorization|permission)\b|本页|该页|整页|页面|[一二三四五六七八九十\d]+\s*页|所有页|全稿|整稿|文稿|演示稿|修改|改动|编辑|更改|更正|修订|授权'
+    for clause in re.split(r'[\r\n。？！；;]|[.](?=\s|$)',text.replace('’',"'")):
+        low=clause.strip().lower()
+        if not low:
+            continue
+        # Existing authorizations never cancel a later page or deck lock.
+        target=re.search(r'\b(?:slide|page)\s*#?\s*'+str(page)+r'\b|第?\s*'+str(page)+r'\s*页',low)
+        if re.fullmatch(r'(?:do not|never) (?:change|edit|alter) (?:the )?(?:axis|axes|scales?|template|original files?)',low):
+            continue
+        neg=re.search(flag,low)
+        if target and (neg or re.search(r'\b(?:keep|preserve|retain|lock|protect|freeze|skip|leave)\b|保留|维持|跳过',low)):
+            raise ValueError('review explicit restriction on target page')
+        if re.search(r'\b(?:lock|freeze|protect|preserve|skip|leave)\s+(?:the |all |every |this |current )?(?:slides?|pages?|deck|presentation)\b|(?:保留|锁定|冻结|跳过)(?:整稿|所有页|本页|该页|目标页)',low):
+            raise ValueError('review general page restriction')
+        if not neg:
+            continue
+        # Only omit well-scoped protections of OTHER objects from this veto.
+        if re.search(r'\b(?:other|non.target|remaining)\s+(?:slides?|pages?|values?|readings?|objects?)\b|(?:其他|其它|其余|非目标)(?:页|数|对|文|值)',low):
+            if not re.search(r'\b(?:but|except|also|or this|and this|any edits?|all changes?)\b|但|包括本页|所有修改',low):
+                continue
+        if re.search(whole,low) or re.search(r'\b(?:do not|never|cannot|must not|no)\s+(?:make|modify|touch|alter|correct|revise|apply|edit|update|amend|proceed)\b', low):
+            raise ValueError('review negative scope before changing the deck: '+low[:120])
