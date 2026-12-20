@@ -42,8 +42,11 @@ def arrange(out, by, order, page, limit, diameter):
         for rows in all_rows:
             anchor=max(range(len(rows)),key=lambda j:len(rows[j][1]))
             for j,(_,ids) in enumerate(rows):
-                base=inner+(.5*step*((j-anchor)%2) if dense else 0)
                 for n,i in enumerate(ids):
+                    # Adjacent rows with the same odd multiplicity can
+                    # stagger the shorter half instead of shifting both.
+                    stagger = n%2 if k%2 else (j-anchor)%2
+                    base = inner + (.5*step*stagger if dense else 0)
                     offsets[i]=(1 if (j+n)%2 else -1)*(base+n//2*step)
         if max(map(abs,offsets.values()))+(2.1 if dense else 2.75)<=pitch/2:break
     else:

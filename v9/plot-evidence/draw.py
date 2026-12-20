@@ -97,6 +97,7 @@ def main():
     p.add_argument("plan", type=Path)
     p.add_argument("--case", type=Path, default=Path("/input/case.json"))
     p.add_argument("--out", type=Path, default=Path("/app/output"))
+    p.add_argument("--manifest",type=Path,help="verify input snapshots and zero option on replay")
     p.add_argument("--zero", action="store_true", help="explicit zero reference")
     a = p.parse_args()
     out = a.out
@@ -115,11 +116,15 @@ def main():
         record["sources"].append(dict(file=path.name, snapshot="replay/"+name,sha256=digest(path)))
     record["versions"] = {n:version(n) for n in ("numpy","scipy","matplotlib","pillow","fonttools","PyMuPDF")}
     record["versions"]["python"] = sys.version.split()[0]
-    cmd = "python -B draw.py data.csv plan.json --case case.json --out ../new" + (" --zero" if a.zero else "")
+    manifest = {"digests":[entry["sha256"] for entry in record["sources"]],"zero":a.zero}
+    write(source/"manifest.json", manifest)
+    cmd = "python -B draw.py data.csv plan.json --case case.json --manifest manifest.json --out ../new" + (" --zero" if a.zero else "")
     (source/"README.txt").write_text("Run in this folder with a fresh destination.\n"+cmd+"\n",encoding="utf8")
     try:
-        spec = case.get("output_contract",[])
-        if not isinstance(spec, (list,dict)) or any(not isinstance(k,str) for k in spec):
+        if a.manifest and parse(a.manifest)!=manifest:
+            raise ValueError("snapshot mismatch or changed zero option")
+        spec = case.get("output_contract")
+        if not spec or not isinstance(spec, (list,dict)) or any(not isinstance(k,str) for k in spec):
             raise ValueError("adapt to the actual output schema")
         for item in case.get("input_files",[]) or []:
             if isinstance(item,dict) and item.get("sha256") and isinstance(item.get("path"),str):
