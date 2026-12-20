@@ -26,7 +26,7 @@ python -X utf8 export_artwork.py "requirements.json" "plot.py" "output"
 2. 只在输出目录交付 file_name 指定的图和 preflight.json。检查返回码并打开两者。报告的 file 应等于目标文件名。逐项比较 checks 内 required、measured 和 pass，确认 all_pass 是各项的逻辑与。命令运行成功仍可能有不合格项。
 3. 宽度误差最多 0.5 mm。TIFF 读取像素和实际标签。PDF 回读页面、字体流、矢量路径、蒙版与图像变换并解码。EPS 解析本后端生成的边界框、嵌字资源、绘制命令及图像尺寸。EPS 嵌字要求原生 Type 42 支持。运行脚本不依赖外部解释器。
 4. 对照原图查看四边、图例、上下标、量纲、标记与置信带。标量热图用原数据和色标绘制，采用近邻单元取样，保留足够密度的原始网格。输出采样密度不增加测量点或原始细节。灰度和 RGB(A) 图像保守按已有像素核查。源像素不足时保留失败项，必要时请求原始高分辨率输入。禁止只改标签、改要求或删掉失败项。
-5. 若外层任务另有 output_contract，按实际字段另行生成平台的 result.json，关联已存在的产物并如实记录失败。直接执行三参数入口不依赖额外工单。
+5. 若要求文件旁有 case.json，明确要求 export_artifact 或 preflight 路径，脚本会按匹配的 output_contract 另写 result.json。遇到不认识的外层字段，按实际合同补全清单，不猜测字段或通过状态。三参数入口不依赖额外工单。
 
 ## 适用边界
 

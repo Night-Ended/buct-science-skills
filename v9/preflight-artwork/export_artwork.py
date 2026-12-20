@@ -66,14 +66,14 @@ def white(c, forced=None):
         a = forced
     return tuple(a*float(v)+(1-a) for v in c[:3])+(1.,)
 
-def opaque_image(im):
-    if im.ndim!=3 or im.shape[-1]!=4 or np.all(im[:,:,3]==255):
+def opaque_image(im, opacity=1.):
+    if im.ndim!=3 or im.shape[-1]!=4 or (opacity==1. and np.all(im[:,:,3]==255)):
         return im
     buf = im.copy()
     for start in range(0,len(im),256):
         row = buf[start:start+256]
-        a = row[:,:,3:4].astype(np.uint16)
-        row[:,:,:3] = (row[:,:,:3]*a+255*(255-a)+127)//255
+        a = row[:,:,3:4].astype(np.float32)*(opacity/255.)
+        row[:,:,:3] = np.rint(row[:,:,:3]*a + 255*(1-a)).clip(0,255)
         row[:,:,3] = 255
     return buf
 
@@ -111,7 +111,10 @@ def wrap_draw(method, flatten, floor, prototype=None):
                             c[...,3] = (alpha[...,0]>0)
                         a[key] = c
                 if 'im' in a:
-                    a['im'] = opaque_image(a['im'])
+                    # Unsampled images carry a global alpha on the graphics
+                    # context. For the sampled path the RGBA already includes it.
+                    opacity = forced if a.get('transform') is not None else None
+                    a['im'] = opaque_image(a['im'], 1. if opacity is None else opacity)
         if 'linewidths' in a and np.size(a['linewidths']):
             lw = np.asarray(a['linewidths'])
             a['linewidths'] = np.where(lw>0,np.maximum(lw,floor),lw)
@@ -403,7 +406,7 @@ def preflight(s,m):
     add('width_mm',s['width_mm'],lambda x:abs(x-s['width_mm'])<=.5)
     for name in ('height_mm','file_size_mb'):
         bound = s['max_'+name]
-        add(name,'<= '+number(bound),lambda x:x<=bound+1e-6)
+        add(name,'<= '+number(bound),lambda x:x<=bound)
     if fmt=='TIFF':
         add('dpi',s['dpi'],lambda x:abs(x-s['dpi'])<.001)
         add('color_mode',s['color_mode'],lambda x:x==s['color_mode'])
@@ -424,6 +427,37 @@ def preflight(s,m):
         add('glyphs','no missing glyphs',lambda x:False)
     return {'file':s['file_name'],'checks':checks,'all_pass':all(x['pass'] for x in checks.values())}
 
+def deliver_index(spec, out, report):
+    """Honor an explicit outer case contract, without requiring a sidecar."""
+    case = spec.with_name('case.json')
+    if case == spec or case.is_symlink() or not case.is_file() or case.stat().st_size>1048576:
+        return
+    try:
+        obj = json.loads(case.read_text(encoding='utf-8-sig'))
+    except (ValueError, OSError):
+        return
+    if not isinstance(obj, dict) or not isinstance(obj.get('case_id'), str):
+        return
+    fields = obj.get('output_contract')
+    if not isinstance(fields,(list,dict)) or not all(isinstance(k,str) for k in fields):
+        return
+    links = {'export_artifact': report['file'], 'preflight': 'preflight.json'}
+    if not fields or not set(links).intersection(fields):
+        return
+    index = {'case_id': obj['case_id'], **links}
+    if 'status' in fields:
+        index['status'] = 'ok' if report['all_pass'] else 'failed'
+    if set(fields)-set(index):
+        return
+    if isinstance(fields,dict):
+        for key,field in fields.items():
+            if isinstance(field,dict) and 'value' in field and field['value']!=index[key]:
+                return
+    with (out/'result.json').open('x', encoding='utf-8') as f:
+        json.dump(index,f,ensure_ascii=False,indent=2)
+        f.write('\n')
+
+
 def main():
     if len(sys.argv)!=4:
         raise SystemExit(__doc__)
@@ -434,7 +468,7 @@ def main():
             or not 300 <= s['dpi'] <= 1200 or int(s['dpi']) != s['dpi']
             or any(not math.isfinite(s[k]) or s[k]<=0 for k in ('width_mm','max_height_mm','max_file_size_mb'))):
         raise ValueError('invalid format, dimensions or resolution')
-    if not isinstance(name,str) or Path(name).name!=name or '\\' in name or name in ('','.','..','preflight.json'):
+    if not isinstance(name,str) or Path(name).name!=name or '\\' in name or name in ('','.','..','preflight.json','result.json'):
         raise ValueError('unsafe file_name')
     out.mkdir(parents=True,exist_ok=True)
     path,report = out/name,out/'preflight.json'
@@ -454,9 +488,11 @@ def main():
         missing = {str(x.message) for x in logs if re.search('glyph .*missing',str(x.message),re.I)}
         if missing:
             measured['glyphs'] = sorted(missing)
-    report.write_text(json.dumps(preflight(s,measured),indent=2,ensure_ascii=False,allow_nan=False)+'\n',encoding='utf8')
+    final = preflight(s,measured)
+    report.write_text(json.dumps(final,indent=2,ensure_ascii=False,allow_nan=False)+'\n',encoding='utf8')
     if not path.is_file() or measured.get('format') is None:
         sys.exit(1)
+    deliver_index(spec, out, final)
 
 if __name__=='__main__':
     main()
