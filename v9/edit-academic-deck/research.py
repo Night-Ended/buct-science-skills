@@ -87,7 +87,7 @@ def check_results(rows,table,axis):
         token=r'(?<![A-Za-z0-9_.,+−/-])[+−-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?![0-9]|[.,][0-9])'
         values=list(re.finditer(token,text))
         need(not re.search(r'\d',re.sub(token,'',text)) and
-             not re.search(r'[<>≥≤≈±]|[+−–—/-]\s+(?:[.0-9])|\b(?:less|more|fewer|below|above|approximately|under|over)\s+(?:than\s+)?[.0-9]',text,re.I),
+             not re.search(r'[<>≥≤≈±]|[–—]\s*[.0-9]|[+−/-]\s+(?:[.0-9])|\b(?:less|more|fewer|below|above|approximately|under|over)\s+(?:than\s+)?[.0-9]',text,re.I),
              'ambiguous number, comparison, or separated sign in result')
         numbers=[m.group() for m in values]
         for val in values:

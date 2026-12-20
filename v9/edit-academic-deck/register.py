@@ -74,13 +74,13 @@ def authorize(src, order, task, register, log):
 
 def receipt_scope(rows,release,receipts):
     """Only accept a single issued ledger section, with one clear release heading."""
-    need(not re.search(r'\b(?:withdraw\w*|retract\w*|revok\w*|void\w*|supersed\w*|pending|expired|cancel\w*|invalid\w*|unapproved|not approved|rejected)\b|撤销|撤回|作废|未签发|待审|取消|失效|废止',
+    need(not re.search(r'\b(?:withdraw\w*|retract\w*|revok\w*|void\w*|supersed\w*|pending|expired|cancel\w*|invalid\w*|unapproved|not\s+(?:yet\s+)?(?:approved|issued|signed|authorized|confirmed|valid|accepted)|no approval|rejected|provisional|unissued|unauthorized|unsigned|unconfirmed|tentative|unverified|on hold)\b|待签发|待签|未批准|未核准|未生效|未通过|未发布|待确认|待批|尚未|暂定|未签|未授权|撤销|撤回|作废|未签发|待审|取消|失效|废止',
                        ' '.join(rows),re.I),'register has withdrawal or ambiguous status')
     indexes=[i for i,t in enumerate(rows) if has(t,release)]
     start=single(indexes,'release missing or ambiguous in register')
     heading=rows[start]
     need(re.search(r'[/：:]\s*'+re.escape(release)+r'\s*$',heading) and
-         re.search(r'(?:release|register|amendment|revision|slips?|issued|correction|签发|订正|校订|校正|复核|更正|修订|勘误|版本|登记)',heading,re.I),
+         re.search(r'(?:\bsigned\b|release|register|amendment|revision|slips?|issued|correction|签发|订正|校订|校正|复核|更正|修订|勘误|版本|登记)',heading,re.I),
          'require one explicit release header')
     for receipt in receipts:
         line=single((i for i,t in enumerate(rows) if has(t,receipt)),
@@ -90,8 +90,18 @@ def receipt_scope(rows,release,receipts):
         # The short register format has one roster below the release heading.
         # Another release/approval line cannot be interpreted as its continuation.
         for entry in rows[start+1:line+1]:
-            need(not re.search(r'(?:release|revision|approved|issued|签发版本|批准|版次)\s*[:/：]?\s*[A-Z_-]*\d|[/：:]\s*[A-Z][A-Z_-]*\d+\s*$|\b[A-Z]+-?\d+\s+(?:approved|issued|rejected)\b',entry,re.I),
+            # An approval suffix after the receipt itself is not another
+            # release. Another numbered heading still needs manual inspection.
+            need(has(entry,receipt) or not re.search(r'[/：:]\s*[A-Z][A-Z_-]*\d+\s*$',entry,re.I),
+                 'an intervening release heading needs review')
+            scan=re.sub(r'(?<![\w-])'+re.escape(receipt)+r'(?![\w-])',' ',entry)
+            need(not re.search(r'(?:release|revision|approved|issued|签发版本|批准|版次)\s*[:/：]?\s*[A-Z_-]*\d|\b[A-Z]+-?\d+\s+(?:approved|issued|rejected)\b',scan,re.I),
                  'multiple releases or inconsistent receipt attribution')
+        original=rows[line]
+        if re.search(r'(?i)\b(?:status|condition)\s*[:=]|状态[：:]',original):
+            need(re.fullmatch(r'(?:approved|issued|signed|已签发|已批准)',
+                              re.split(r'(?i)\b(?:status|condition)\s*[:=]|状态[：:]',original)[-1].strip(),re.I),
+                 'unrecognized receipt status')
     return start+1
 
 
@@ -99,12 +109,18 @@ def contextual_reference(fragment,run,rows,register,page,receipt):
     ids={v['run'] for v in rows}|{v['receipt'] for v in rows}
     need(not any(has(fragment,k) for k in ids if k not in {run,receipt}),
          'different explicit run or receipt in the linked reading')
-    # Also catch an uncatalogued run from the same identifier family.
-    pieces=re.split(r'(\d+)',run)
-    if len(pieces)>1:
-        family=''.join(r'\d+' if i%2 else re.escape(v) for i,v in enumerate(pieces))
-        unknown=re.findall(r'(?<![A-Za-z0-9_-])'+family+r'(?![A-Za-z0-9_-])',fragment,re.I)
-        need(all(v==run for v in unknown),'uncatalogued or conflicting run')
+    for expected in (run,receipt):
+        pieces=re.split(r'(\d+)',expected)
+        if len(pieces)>1:
+            family=''.join(r'\d+' if i%2 else re.escape(v) for i,v in enumerate(pieces))
+            unknown=re.findall(r'(?<![A-Za-z0-9_-])'+family+r'(?![A-Za-z0-9_-])',fragment,re.I)
+            need(all(v==expected for v in unknown),'uncatalogued or conflicting run or receipt')
+    for kind,code in re.findall(r'(run|batch|receipt|批次|批号|回执|登记号)\s*[:：#]?\s*([A-Za-z_-]*\d[A-Za-z0-9_-]*)',fragment,re.I):
+        need(code==(receipt if kind.lower() in ('receipt','回执','登记号') else run),
+             'explicit reference disagrees with record')
+    for label in re.findall(r'\[([^\]]+)\]',fragment):
+        need(label in (receipt,run) or re.fullmatch(re.escape(register.name)+r'\s+p[.]?\s*'+str(page),label),
+             'unverified bracketed reference')
     links=re.findall(r'([\w.-]+[.]pdf)(?:\s+p[.]?\s*(\d+))?',fragment,re.I)
     need(all(name==register.name and p==str(page) for name,p in links),
          'unverified adjacent register citation')
@@ -224,13 +240,13 @@ def plan(src,w,task,register,log):
     cap=single((ob for ob in slide.shapes if ob.has_text_frame and ob.shape_id in w['authorized_shapes'] and
                 re.search(r'(?:\bfig(?:ure)?[.]?|图)\s*'+figure+r'(?!\d)',ob.text,re.I)),'identify one figure caption')
     def locate(frame):
+        contextual_reference(frame.text,run,rows,register,p,row['receipt'])
         found=[]
         for ix,para in enumerate(frame.paragraphs):
             for m in re.finditer(r'(?<![\w.,/+−-])'+re.escape(old)+r'(?!\d|[.,]\d)\s*'+re.escape(unit)+r'(?=$|[\s。,，;；:]|\.(?!\d))',para.text):
                 sep=r'(?<!\d)[.](?=\s|$)|[,;，；。\n]'
                 fragment=re.split(sep,para.text[:m.start()])[-1]+' '+re.split(sep,para.text[m.end():])[0]
                 if not (has(fragment,category) and has(fragment,group)):continue
-                contextual_reference(fragment,run,rows,register,p,row['receipt'])
                 need(unique(fragment,series,'reading series')==group and unique(fragment,cats,'reading category')==category,
                      'conflicting measurement in a clause')
                 need(not re.search(r'\b(?:no|not|limit|reference|predicted|never|target|control)\b|对照|未测|不是|预测|限值|旧批',fragment,re.I),
