@@ -39,7 +39,7 @@ def number_clearance(task, order):
     protection=re.compile(
         r"(?:(?:固定|已有|原有)?(?:审核)?文字(?:不可|不得)覆盖|"
         r"(?:不得|不可|禁止)覆盖(?:已有|原有|固定)?(?:文字|文本)(?:或其他字段)?|"
-        r"(?:也)?(?:不得|不可|禁止)(?:另加|另设|添加)(?:静态数字|静态页码|页码)(?:或改成静态数字)?|"
+        r"(?:也)?(?:不得|不可|禁止)(?:(?:另加|另设)(?:静态数字|静态页码|页码)|添加静态(?:数字|页码))(?:或改成静态数字)?|"
         r"(?:never|do not) replace it or add a second number elsewhere)",re.I)
     def locate(raw):
         if not isinstance(raw,str):
@@ -48,6 +48,9 @@ def number_clearance(task, order):
         matches = [s for s in clauses if re.fullmatch("(?:"+english+"|"+chinese+")[。.]?",s,re.I)]
         if len(matches)!=1:
             return None
+        # Check the original paragraph before sentence splitting destroys abbreviations.
+        if re.search(r"(?i)\b(?:pp?\.|pages?|slides?)\s*(?:#\s*)?\d|[:：?？]",raw):
+            return None
         for clause in clauses:
             if clause==matches[0]:
                 continue
@@ -55,7 +58,7 @@ def number_clearance(task, order):
                 continue
             parts=re.split(r"[，,]",clause.rstrip("。.!！"))
             scope=" ".join(x for x in parts if not protection.fullmatch(x.strip()))
-            if limited(scope) or re.search(r"\binherit\w*|继承|母[版板]页码|不使用|不显示|禁止|锁定",scope,re.I):
+            if limited(scope) or re.search(r"\binherit\w*|继承|母[版板]页码|不使用|不显示|禁止|锁定|撤销|不添加|不设|勿|别加|不加|不填|不补|不予|保留空白|保持空白",scope,re.I):
                 return None
         return matches[0]
     quote=locate(task)

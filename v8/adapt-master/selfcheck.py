@@ -20,6 +20,9 @@ def check():
     for tail in ('Apply this to slide 2 only.', 'Slide 1 must remain unnumbered.',
                  '仅第 2 页可用。', '仅限扉页。', 'Just for the first slide.', 'Except page 3.'):
         assert not enabled(en+' '+tail)
+    assert not enabled(zh+'禁止添加页码。')
+    assert not enabled('For p. 2:\n'+en)
+    assert not enabled('For the closing slide:\n'+en)
     assert not enabled(en, allowed_slides=[2])
     assert not enabled(zh, rules={'allow_master_number':False})
     assert not enabled(en, layouts=[{'lock':True}])
@@ -33,6 +36,12 @@ def check():
     line='For split measurements only, allow up to 12 pt extra right inset in body placeholders.'
     ok='Move the slides.\n'+line+'\n'
     assert allowed(ok)==12
+    dual=en+'\n'+line
+    assert inset_permission(dual,dict(page_numbers=True,instruction=dual,body_inset_limit_pt=12))==12
+    for prefix in ('Keep the layout unchanged.', 'All body placeholders must remain unchanged.',
+                   'For the closing slide:', 'For slide five:', 'Maintain the layout.', 'For p. 2:'):
+        assert not allowed(prefix+'\n'+line)
+
     assert not allowed(ok,constraints={'allow_inset':False})
     for prefix in ('For slide 2 only:', 'Slide 3:', 'Keep margins unchanged.', 'Except appendix.', '仅限第一页。'):
         assert not allowed(prefix+'\n'+line)
@@ -59,6 +68,17 @@ def check():
     assert 'min' in propose(obj,ev,scope)
     ev['resolved_clearance']=dict(gap_pt=5)
     assert not propose(obj,ev,scope) and ev['tight']==['min']
+    from legibility import backdrop
+    import fitz
+    with fitz.open() as doc:
+        page=doc.new_page()
+        box=fitz.Rect(35,35,180,85)
+        page.draw_rect(page.rect,fill=(1,1,1),color=None)
+        page.insert_text((50,66),'Title')
+        span=dict(bbox=list(box))
+        assert backdrop(page,span,(255,255,255))>.42
+        page.draw_rect(fitz.Rect(40,40,55,55),fill=(1,0,0),color=None)
+        assert backdrop(page,span,(255,255,255)) is None
     print('Scoped number inheritance checks passed.')
     from ticks import parse_number,percent_title
     from decimal import Decimal

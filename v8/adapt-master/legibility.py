@@ -15,8 +15,21 @@ def backdrop(page, span, previous):
     if rect.is_empty or rect.width*rect.height>30000 or previous!=(255,255,255):
         return None
     # Reject mixed regions, including white-over-image pages. No changes to the PDF.
-    for op,bounds in page.get_bboxlog():
-        if op not in ('fill-text','stroke-text','ignore-text') and rect.intersects(fitz.Rect(bounds)):
+    # Impress can paint the white slide twice before drawing any glyphs.
+    # Only accept an opaque white fill covering the sample, never raster art,
+    # transparency, strokes, shading or foreground paint over the text.
+    fills={x['seqno']:x for x in page.get_drawings() if 'seqno' in x}
+    text_seen=False
+    for i,(op,bounds) in enumerate(page.get_bboxlog()):
+        if not rect.intersects(fitz.Rect(bounds)):
+            continue
+        if op in ('fill-text','stroke-text','ignore-text'):
+            text_seen=True
+            continue
+        x=fills.get(i,{})
+        if (text_seen or op!='fill-path' or x.get('type')!='f'
+                or x.get('fill_opacity')!=1 or tuple(x.get('fill') or ())!=(1,1,1)
+                or not fitz.Rect(bounds).contains(rect)):
             return None
     hi=page.get_pixmap(matrix=fitz.Matrix(3,3),clip=rect,alpha=False)
     pix=hi.samples

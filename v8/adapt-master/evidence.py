@@ -180,13 +180,13 @@ def limited(raw):
     return bool(re.search(
         r"\b(?:except\w*|unless|excluding|however|override\w*|instead|ignore|prohibit\w*|forbid\w*|deny|denied|"
         r"only|solely|just|apart from|skip|omit|exclude|restrict\w*|limit(?:s|ed)?|but|otherwise|"
-        r"no|not|never|without|don’t|don't|cannot|can't|disable\w*|unnumbered|example|sample|hypothetical|"
-        r"first|second|third|fourth|last|even|odd|appendix|cover|selected|certain)\b|"
-        r"\b(?:slides?|pages?|pp?\.?)\s*(?:#|nos?\.?)?\s*(?:\d|[ivx]+\b|one\b|two\b|three\b|four\b)|"
+        r"no|not|never|without|don't|cannot|can't|disable\w*|unnumbered|example|sample|hypothetical|"
+        r"revok\w*|withdraw\w*|cancel\w*|invalid\w*|waiv\w*|suspend\w*|disallow\w*|deni\w*|leave|blank|empty|exempt\w*|avoid|prevent|ban\w*|first|second|third|fourth|last|closing|opening|specific|even|odd|appendix|cover|selected|certain)\b|"
+        r"\b(?:slides?|pages?|pp?\.?)\s*(?:#|nos?\.?)?\s*(?:\d|[ivx]+\b|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b)|"
         r"\b\d+(?:st|nd|rd|th)\s+(?:page|slide)|"
         r"第.{0,10}[页张]|只限|只(?:有|允许|能|在|对|可|用)|仅|限于|例外|不准|禁止|不许|不得|但|取消|"
         r"除外|禁用|不允|忽略|不要|不可|不能|不应|切勿|严禁|跳过|例句|示例|范例|附录|封面|末页|首页|"
-        r"例示|除非|除了|其余|部分页面|奇数页|偶数页|无页码|停用",raw,re.I))
+        r"[:：?？]|\bfor\s+(?:the\s+)?(?:\w+\s+){0,3}(?:page|slide)s?\b|例示|除非|除了|其余|部分页面|奇数页|偶数页|无页码|停用",raw,re.I))
 
 def inset_permission(task,order):
     cap=order.get('body_inset_limit_pt')
@@ -196,8 +196,17 @@ def inset_permission(task,order):
     lines=task.rstrip().splitlines()
     need(task==order.get('instruction') and lines and lines[-1]==token,'unconfirmed body inset permission')
     context='\n'.join(lines[:-1])
+    # Only discard an entire independent grant, never the word "only" in isolation.
+    from migrate import number_clearance
+    grant=number_clearance(task,order)
+    if grant:
+        context=context.replace(grant,'',1)
+    context=re.sub(r'(?im)(?:^|(?<=[.!]))\s*(?:keep|leave) (?:the )?(?:data|values)(?: and (?:the )?axes)? unchanged\.', ' ', context)
     need(whole_order(order) and not limited(context),'review body inset scope')
-    need(not re.search(r'(?i)\b(?:indents?|margins?|insets?|padding|spacing|reflow|typography|unchanged layout|fixed layout|lock\w*|frozen|freeze|position\w*|fixed|dimensions?)\b|[\u3400-\u9fff]',context),'review conflicting or unclear typography instruction')
+    need(not re.search(r'(?i)\b(?:indents?|margins?|insets?|padding|spacing|reflow|typography|lock\w*|frozen|freeze|position\w*|fixed|dimensions?|geometry|align\w*|remain|retain|unchanged|intact|exactly|immutable|must|mustn.t|except\w*|apart|restricted|subject)\b|[\u3400-\u9fff]',context),'review conflicting or unclear typography instruction')
+    for clause in re.split(r'[.!\n]+',context):
+        if re.search(r'\b(?:layout\w*|body|placeholder\w*|boxes|frame\w*|style\w*|format\w*|template)\b',clause,re.I):
+            need(not re.search(r'\b(?:preserve|keep|maintain|original|as is|unaltered|match|same|unchanged|do|no)\b',clause,re.I),'review layout preservation')
     return cap
 
 def earlier_break(page,area,ph,cap):
