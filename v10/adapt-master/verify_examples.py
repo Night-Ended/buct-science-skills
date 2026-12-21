@@ -41,6 +41,11 @@ def run():
     test,issues=review('Fig. 7. Pressure','See Figure 8', [('Figure 8. Pressure',[0,0,1,1])])
     assert any('notes Figure 8' in item for item in issues)
     assert any('source caption Figure 8' in item for item in issues)
+    assert test['caption_conflict']
+    test,issues=review('图1. 对照','见图2所示。',[('图2. 对照',[0,0,1,1])])
+    assert test['note_figures']==['2'] and test['caption_conflict']
+    test,issues=review('Figure 1. Differences','See Figure 1', [('Figure 1. Differences',[0,0,1,1])])
+    assert not issues and not test['caption_conflict']
     with tempfile.TemporaryDirectory() as d:
         dest = Path(d)
         for path in ['../source.pptx','proof/fig.pptx','a//b.pptx','a.pdf','./a.pptx']:

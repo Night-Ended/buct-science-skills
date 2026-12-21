@@ -4,7 +4,7 @@ from decimal import Decimal
 from pptx import Presentation
 from native import unpack_chart,cells
 from evidence import CITE,inside,norm
-from caption import review,axis_review
+from caption import review,axis_review,incompatible
 
 def number(v):
  s=norm(str(v))
@@ -145,10 +145,10 @@ def check(root,source,rows):
       item['cells'].append(dict(series=key,category=cat,actual=str(v),expected=want,range=addr,address=at,matches=v==Decimal(want),**{k:v for k,v in cell.items() if k!="value"}))
       if v!=Decimal(want):issues_here.append(f'{loc}: {key} / {cat} ({at}) {v} vs {want} [{axis or caption or header}]. Preserve original pending review.')
     item['data_match']=all(cell['matches'] for cell in item['cells'])
-    item['state']=('conflict' if not item['data_match'] or any('differ' in msg for msg in issues_here)
-                   or (axis and axis!=header) else 'unverified' if issues_here else 'matched')
+    item['state']=('conflict' if not item['data_match'] or item.get('caption_conflict')
+                   or incompatible(axis,caption,header) else 'unverified' if issues_here else 'matched')
    except Exception as e:
-    item['state']='unverified'
+    item['state']='conflict' if item.get('caption_conflict') else 'unverified'
     issues_here.append(f'{loc}: matrix unverified ({e})')
    item['alerts']=issues_here;issues.extend(issues_here);records.append(item)
    rows[i].setdefault('matrix_check',[]).append(item)
