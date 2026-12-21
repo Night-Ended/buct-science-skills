@@ -9,7 +9,7 @@ from pptx.util import Inches
 
 import richtext
 from bindings import matrix, address
-from samples import grant
+from samples import assess
 from contract import destinations
 
 
@@ -25,12 +25,22 @@ def run():
     if not __debug__:
         raise RuntimeError('enable assertions')
     text = '模板仅有示例页，必须全部替换。'
-    assert grant(text, dict(instruction=text)) == text
-    assert not grant(text, dict(instruction=text,replace_samples=False))
-    assert not grant(text, dict(instruction=text,excluded=[1]))
-    assert not grant(text, dict(instruction=text+'保护第2页。'))
-    for suffix in ['保护封面。','第2页不得修改。','删除授权已撤销。','上述仅为示例。','Except the first page.']:
-        assert not grant(text+suffix, dict(instruction=text+suffix))
+    for sentence in [text,'The template contains only demo slides. Replace all of them.']:
+        proof=dict(quote=sentence[:-1],reviewed_all_as_samples=True)
+        assert not assess(sentence,dict(instruction=sentence))
+        assert assess(sentence,dict(instruction=sentence),proof)==sentence[:-1]
+        assert not assess(sentence,dict(instruction=sentence,replace_samples=False),proof)
+        assert not assess(sentence,dict(instruction=sentence,excluded=[1]),proof)
+        for veto in ['末页须保留。','保护封面。','Preserve slide 2.','Permission revoked.','除第2页外。']:
+            assert not assess(sentence+veto,dict(instruction=sentence+veto),proof)
+    from bindings import align
+    from caption import review,axis_review
+    refused(align,'Count',[('First',['A','B'],[1,2],'column 2'),('Other',['B','A'],[4,3],'column 3')])
+    assert 'differ' in axis_review('','Delay (s)','Delay (ms)')
+    assert axis_review('','Curve (estimated)','Sample')
+    test,issues=review('Fig. 7. Pressure','See Figure 8', [('Figure 8. Pressure',[0,0,1,1])])
+    assert any('notes Figure 8' in item for item in issues)
+    assert any('source caption Figure 8' in item for item in issues)
     with tempfile.TemporaryDirectory() as d:
         dest = Path(d)
         for path in ['../source.pptx','proof/fig.pptx','a//b.pptx','a.pdf','./a.pptx']:

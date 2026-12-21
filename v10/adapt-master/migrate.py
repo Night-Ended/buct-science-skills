@@ -92,7 +92,7 @@ def number_clearance(task, order, page=None):
     return quote
 
 
-def run(root,output,adapter=None,citations=None):
+def run(root,output,adapter=None,citations=None,samples=None):
     for name in ['result.json','presentation.pptx','presentation.pdf','proof','evidence']:
         require(not (output/name).exists(),"select an unused destination")
     ev=output/'evidence'
@@ -224,12 +224,18 @@ def run(root,output,adapter=None,citations=None):
                 config['number_grants'][str(idx)]=dict(basis=basis,
                     layout=order['layouts'][idx-1] if order.get('layouts') else None)
     config.update(source=str(src),replace_samples=order.get('replace_samples',order.get('replace_template_demo',False)))
-    if len(theme.slides) and not config['replace_samples'] and not adapter:
-        from samples import grant
-        proof=grant(task,order)
-        if proof:
-            config['replace_samples']=True
-            store(ev/'template-permission.json',dict(quote=proof,original=digest(target),pages=len(theme.slides)))
+    if samples:
+        from samples import confirm
+        require(not adapter and original.is_file() and not selections,'use the original migration order')
+        record=confirm(samples,order,theme,target,root/'task.md')
+        store(ev/'template-permission.json',record)
+        config['replace_samples']=True
+        warnings.append('Reviewed sample-page removal. Confirm the scope in evidence/template-permission.json.')
+    if len(theme.slides) and not config['replace_samples']:
+        from samples import inventory
+        store(ev/'template-pages.json',dict(pages=inventory(theme),template_sha256=digest(target),
+              task_sha256=digest(root/'task.md') if (root/'task.md').is_file() else None))
+        raise ValueError('template contains slides. Review evidence/template-pages.json and GUIDE.md before using --samples')
     if 'body_inset_limit_pt' in order:
         config['body_inset_limit_pt']=order['body_inset_limit_pt']
     for attempt in range(1,6):
@@ -366,11 +372,12 @@ if __name__=="__main__":
     parser.add_argument('--output',type=Path,default=Path('/app/output'))
     parser.add_argument('--order',type=Path,help="reviewed JSON additions, no overrides")
     parser.add_argument('--citations',type=Path,help="completed evidence records in original order")
+    parser.add_argument('--samples',type=Path,help="separate review of explicitly replaceable template examples")
     args=parser.parse_args()
     root,dest=args.input.resolve(),args.output.resolve()
     occupied=any((dest/name).exists() for name in ['result.json','presentation.pptx','presentation.pdf','proof','evidence'])
     try:
-        run(root,dest,args.order,args.citations)
+        run(root,dest,args.order,args.citations,args.samples)
     except Exception as error:
         if not occupied and (dest/'evidence').is_dir() and not (dest/'result.json').exists():
             partial(root,dest,error)

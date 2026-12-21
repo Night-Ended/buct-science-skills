@@ -14,7 +14,7 @@ description: 从论文和宽表按有依据的选段制成学术汇报，或把�
 
 ## 快速运行
 
-先取得任务的原文约束。已有 PPTX 时先试迁一份，优先看失败页和可继续编辑的结果。不得把源稿或试排稿当成终稿。若只有论文，先用 article.py 列原文块，按研究问题、方法、结果、局限组织有依据的主张，逐页安排时长及讲稿中的证据和限定语，按 GUIDE.md 转录。标题应能说清主要发现。不要只按章节编号堆砌。
+先取得任务的原文约束。已有 PPTX 时先试迁一份，优先看失败页和可继续编辑的结果。模板带样页而工单无替换开关时，先在 /app/work 的新目录试排，按 GUIDE.md 的样页复核步骤处理，确认后再用空输出目录交付。不得把源稿或试排稿当成终稿。若只有论文，先用 article.py 列原文块，按研究问题、方法、结果、局限组织有依据的主张，逐页安排时长及讲稿中的证据和限定语，按 GUIDE.md 转录。标题应能说清主要发现。不要只按章节编号堆砌。
 
 
 环境已有 Python 3.11、python-pptx 1.0.2、PyMuPDF、openpyxl、lxml、LibreOffice Impress 和本地字体。使用当前环境，不在线安装或上传。下列命令在安装目录可读、工作目录可写的沙箱执行。
@@ -56,5 +56,5 @@ python3 -B "$S/deck.py" pair "$R/presentation.pptx" "$R/presentation.pdf"
 ## 交付前逐页核验
 
 1. 从 result.json 的 content_map 逐页看 claim、sources、seconds、notes 和 render。检查首末页、来源页与图表编号，确认图题与讲解的比较对象、方向、精度和适用范围一致。转述或分散在多段中的证据保留不确定性，按 GUIDE.md 补充核查记录。
-2. 看 evidence/matrix-check.json 的逐格核对，按类别和系列核实读数。遇 conflict 查 address、pdf_cell 和 pdf_bbox，打开论文与工作簿复查。遇 unverified 记录缺口并人工核对。不得为消除警告改写原数。不要用同一页其他行的相同读数替代。
+2. 看 evidence/matrix-check.json 的逐格核对，按类别和系列核实读数。遇 conflict 查 address、pdf_cell 和 pdf_bbox，打开论文与工作簿复查。遇 unverified 记录缺口并人工核对。data_match 只说明读数，图号或单位仍可能有误。不得为消除警告改写原数。不要用同一页其他行的相同读数替代。
 3. 实看每张 proof/page-NNN.png，复查颜色、主题、文字遮挡、实印页码和图例。检查例外、合同和成品一致。已有独立动态域的母版沿现有链路显示，不再额外插页码。

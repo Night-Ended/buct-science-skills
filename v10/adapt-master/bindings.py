@@ -4,6 +4,7 @@ from decimal import Decimal
 from pptx import Presentation
 from native import unpack_chart,cells
 from evidence import CITE,inside,norm
+from caption import review,axis_review
 
 def number(v):
  s=norm(str(v))
@@ -18,13 +19,16 @@ def fields(obj):
  else:
   head,*body=cells(obj);axis=head[0]
   cols=[(s,[r[0]for r in body],[r[j]for r in body],f'column {j+1}')for j,s in enumerate(head[1:],1)]
+ return align(axis,cols)
+
+def align(axis,cols):
  rows={};labels=None
  for key,cats,vs,address in cols:
   cats=[norm(str(x))for x in cats];key=norm(key)
-  if not key or key in rows or not all(cats) or len(set(cats))!=len(cats)or labels is not None and set(cats)!=labels:raise ValueError('ambiguous labels')
-  labels=set(cats);rows[key]=(dict(zip(cats,map(number,vs),strict=True)),address)
+  if not key or key in rows or not all(cats) or len(set(cats))!=len(cats)or labels is not None and cats!=labels:raise ValueError('ambiguous labels')
+  labels=cats;rows[key]=(dict(zip(cats,map(number,vs),strict=True)),address)
  if not rows or not labels:raise ValueError('empty data')
- return norm(axis),rows,labels
+ return norm(axis),rows,set(labels)
 
 def lines(page):
  groups=[]
@@ -77,7 +81,9 @@ def matrix(page,cols,labels):
     expected[name,series]=dict(value=str(number(word[4])),pdf_cell=[ri,j],pdf_bbox=box([word]),column_bbox=hbox,row_bbox=box(row[:-n]))
   else:
    rest=data[i+len(labels)+1:i+len(labels)+2]
-   if rest and len(rest[0])>n:
+   if rest and len(rest[0])>n and (
+       abs(rest[0][0][0]-body[-1][0][0])<8 or
+       all(min(abs(a[0]-b[0]),abs(a[2]-b[2]))<8 for a,b in zip(rest[0][-n:],body[-1][-n:]))):
     try:
      for w in rest[0][-n:]:number(w[4])
     except ValueError:pass
@@ -122,27 +128,25 @@ def check(root,source,rows):
      caption=norm(sh.chart.chart_title.text_frame.text)
     with fitz.open(inside(root,file)) as doc:
      page=doc[p-1]
-     header,expected,corner=matrix(page,cols,labels)
      if caption:
-      hits=[box(line) for line in lines(page) if phrase(line)==caption]
-      item.update(caption=caption,caption_boxes=hits)
+      refs,problems=review(caption,notes,[(phrase(line),box(line))for line in lines(page)])
+      item.update(refs)
       loc+=' '+caption
-      if len(hits)!=1:issues_here.append(f'{loc}: no unique matching chart title on cited page')
-    item['location']=loc
-    item.update(source=file,page=p,header_bbox=corner,axis=axis,expected_header=header,
-                unit_source='compare labels manually' if not axis else 'axis or table header')
-    if not axis:
-     if not (caption and len(hits)==1 and re.search(r'[(（\[][^()（）\[\]]+[)）\]]$',caption)):
-      issues_here.append(f'{loc}: verify quantity and units, no value-axis title')
-     else:
-      item['unit_source']='matching chart title only. Check physical units in context.'
-    elif axis!=header:issues_here.append(f'{loc}: axis/header {axis} vs {header}. Verify units before use.')
+      issues_here.extend(f'{loc}: {v}' for v in problems)
+     item.update(location=loc,source=file,page=p,axis=axis)
+     header,expected,corner=matrix(page,cols,labels)
+    item.update(header_bbox=corner,expected_header=header)
+    warning=axis_review(axis,caption,header)
+    if warning:issues_here.append(f'{loc}: {warning}')
+    item['unit_review']=warning
     for key,(seq,addr)in cols.items():
      for idx,(cat,v) in enumerate(seq.items()):
       cell=expected[cat,key];want=cell['value'];at=address(addr,idx)
       item['cells'].append(dict(series=key,category=cat,actual=str(v),expected=want,range=addr,address=at,matches=v==Decimal(want),**{k:v for k,v in cell.items() if k!="value"}))
       if v!=Decimal(want):issues_here.append(f'{loc}: {key} / {cat} ({at}) {v} vs {want} [{axis or caption or header}]. Preserve original pending review.')
-    item['state']='conflict' if issues_here else 'matched'
+    item['data_match']=all(cell['matches'] for cell in item['cells'])
+    item['state']=('conflict' if not item['data_match'] or any('differ' in msg for msg in issues_here)
+                   or (axis and axis!=header) else 'unverified' if issues_here else 'matched')
    except Exception as e:
     item['state']='unverified'
     issues_here.append(f'{loc}: matrix unverified ({e})')

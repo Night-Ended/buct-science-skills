@@ -1,32 +1,56 @@
-"""Resolve a whole-template replacement without touching the template on disk."""
+"""Require fresh evidence of a reviewed, whole-template instruction."""
 import re
+from contract import digest, parse
 
 
-def grant(task, order):
+def inventory(theme):
+    return [dict(page=i, text=[s.text for s in page.shapes if s.has_text_frame and s.text.strip()])
+            for i,page in enumerate(theme.slides,1)]
+
+
+def assess(task, order, proof=None):
+    # Never infer authority from an example or an isolated sentence in the task.
+    if not proof or type(proof) is not dict or proof.get('reviewed_all_as_samples') is not True:
+        return None
+    if any(k in order for k in ('replace_samples','replace_template_demo')):
+        return None
+    if not task.strip() or task.strip()!=str(order.get('instruction','')).strip():
+        return None
     from evidence import whole_order
-    if not isinstance(task, str) or task.strip()!=str(order.get('instruction','')).strip():
-        return None
-    if 'replace_samples' in order or 'replace_template_demo' in order:
-        return None
-    if 'audience' in order and not isinstance(order['audience'],str):return None
-    if 'audience' in order and not re.fullmatch(r"[\w -]{1,90}",order['audience']):
-        return None
     if not whole_order({k:v for k,v in order.items() if k!='audience'}):
         return None
-    # Only whole affirmative sentences, mirrored verbatim in the work order.
-    forms = re.compile(
-        r'(?:目标)?模板(?:仅有|只有|仅包含)(?:示意|示例|样例)页[，,](?:必须|须|请)(?:全部)?替换[。！]|'
-        r'(?:The )?(?:target )?template (?:contains|has) only (?:demo|sample|example) slides[.,] '
-        r'(?:please )?replace (?:all of them|them all|all sample slides)\.', re.I)
-    candidates=[m for m in forms.finditer(task)
-                if not task[:m.start()].strip() or task[:m.start()].rstrip()[-1] in '。.!！']
-    if len(candidates)!=1:
+    action=proof.get('quote')
+    if not isinstance(action,str) or not action or task.count(action)!=1:
         return None
-    hit=candidates[0]
-    rest=task[:hit.start()]+' '+task[hit.end():]+' '+str(order.get('audience',''))
-    if re.search(r'样张|示范|特例|第\s*[一二三四五六七八九十百\d]+\s*页|上文|相反|尚未|无效|未授权|例外(?![与和及]不确定性)|取消|冻结|锁定|保护|样页|示例|示意|样例|模板页|保留样|保留原版|保留第|保留所有|保留全部|保留首|保留末|不动|不可删|原样|封面|首页|尾页|例外页|替换|保留模板|删除|除外|除非|上述|上句|作废|撤销|'
-                 r'不适用|忽略|条件|以下为|不得删|不得移|不要删|(?:第|原)一页|仅限|'
-                 r'\b(?:demo|sample|example|template|except\w*|unless|ignore|override|replace\w*|'
-                 r'not|never|only|first|last|protected|retain|cancel|keep|delete|discard|remove|exclude\w*|cancel|condition\w*|cover|intro)\b',rest,re.I):
+    pattern=(r'(?:目标)?模板(?:仅有|只有|仅包含)(?:示意|示例|样例)页[，,](?:必须|须|请)(?:全部)?替换|'
+             r'(?:请|必须|须)?(?:全部)?替换(?:目标)?模板(?:中|内|的)?(?:全部|所有)?(?:示意|示例|样例)页|'
+             r'(?:The )?(?:target )?template (?:contains|has) only (?:demo|sample|example) slides[.,] '
+             r'(?:please )?replace (?:all of them|them all|all sample slides)|'
+             r'(?:Please )?replace all (?:template )?(?:demo|sample|example) slides')
+    if not re.fullmatch(pattern,action,re.I):
         return None
-    return hit[0]
+    left,right=task.split(action)
+    if left.strip() and left.rstrip()[-1] not in '.!。！':
+        return None
+    if right.strip() and right.lstrip()[0] not in '.,!。！，':
+        return None
+    rest=left+' '+right+' '+str(order.get('audience',''))
+    # A veto can only disqualify a review. Absence of these words cannot grant permission.
+    if re.search(r'样页|示意|示例|首页|尾页|末页|封面|封底|保留模板|不要替换|保护|撤销|取消|冻结|'
+                 r'不得删|不得移|不得改|禁止替换|忽略|作废|第\s*[\d一二三四五六七八九十]+\s*页|'
+                 r'\b(?:except\w*|unless|ignore|preserve|override|replace\w*|not|never|protected|'
+                 r'retain|cancel|keep|revoke\w*|exclude\w*|condition\w*)\b',rest,re.I):
+        return None
+    return action
+
+
+def confirm(path, order, theme, template, instruction):
+    record=parse(path)
+    text=instruction.read_text(encoding='utf-8-sig')
+    if not assess(text,order,record):
+        raise ValueError('no valid review of all template pages')
+    expected=inventory(theme)
+    if (record.get('task_sha256')!=digest(instruction) or record.get('template_sha256')!=digest(template)
+            or not expected or any(not p['text'] for p in expected) or record.get('pages')!=expected):
+        raise ValueError('wrong template, review, or task digest')
+    return record

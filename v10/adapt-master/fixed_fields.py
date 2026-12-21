@@ -6,10 +6,13 @@ def decoration(layout, kind, label=True):
     if kind not in (P.FOOTER,P.SLIDE_NUMBER):
         return None
     master=layout.slide_master
-    if layout._element.get('showMasterSp','1') not in ('1','true'):
-        return None
+    show=layout._element.get('showMasterSp','1') in ('1','true')
     visible=[]
     for layer in (layout,master):
+        if layer is master and not show:
+            continue
+        if kind==P.SLIDE_NUMBER and layer._element.xpath('.//p:grpSp//a:fld[@type="slidenum"]'):
+            raise ValueError('review grouped page numbers')
         for shape in layer.shapes:
             if shape.is_placeholder or not shape.has_text_frame:
                 continue
