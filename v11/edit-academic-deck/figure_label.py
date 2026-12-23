@@ -116,8 +116,12 @@ def bind(order,task,src,original,material,path):
     matches=[]
     for obj,parents in objects:
         if obj.has_table:
-            need(not any(p.text.lstrip().startswith(old) for cell in obj.table.iter_cells()
-                         for p in cell.text_frame.paragraphs),'possible table reference')
+            for cell in obj.table.iter_cells():
+                for p in cell.text_frame.paragraphs:
+                    text=p.text.lstrip()
+                    same=text.startswith(old) and not text[len(old):len(old)+1].isdigit()
+                    need(not (same or other_caption(text,old)),
+                         f'slide {page} shape {obj.shape_id}: possible table reference to the same figure')
         if not obj.has_text_frame:continue
         for j,p in enumerate(obj.text_frame.paragraphs):
             # The editable string must match exactly. A distinctly styled caption

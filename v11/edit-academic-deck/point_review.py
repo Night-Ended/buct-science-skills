@@ -41,9 +41,12 @@ def context(src,changes,fact,series,request):
             prefix=text[:i]
             # Require a direct observation, not an error bar or a different
             # statistic referring to the same condition. A figure number is metadata.
-            clause=re.split(r'\]\s+|[;\n]|(?<=\.)\s+',prefix)[-1]
+            clause=re.split(r'\]\s+|[;\n]|(?<=\.)(?<!\bfig\.)(?<!\bfigure\.)\s+',prefix,flags=re.I)[-1]
             lead=re.sub(r'^(?:fig(?:ure)?\.?\s*\d+[.:]?\s*)','',clause.strip(),flags=re.I)
-            direct=(re.escape(name)+r'\s+at\s+'+re.escape(cond)+
+            who_name=re.escape(name)
+            where_cond=re.escape(cond)
+            direct=(r'(?:'+who_name+r'\s+at\s+'+where_cond+
+                    r'|at\s+'+where_cond+r',\s+'+who_name+r')'+
                     r'(?:\s+(?:measured|was|is|recorded|reads)|\s*[:=])')
             need(re.fullmatch(direct,lead,re.I),loc+' needs a direct, unqualified reading')
             after=text[end+tail.end():]
@@ -129,7 +132,38 @@ def table_source(chart,grid,fact,series):
              'reference row conflicts with chart: '+row[0])
         seen.add(row[0])
 
-def chart_model(chart,rows):
+def series_colour(series,slide,chart):
+    # Only accept a solid sRGB colour or an unmodified, master-bound accent.
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    from pptx.oxml.ns import qn
+    from lxml import etree
+    fills=series.xpath('./c:spPr/a:solidFill')
+    reason='verify the original series colour, theme and any local override'
+    need(len(fills)==1 and len(fills[0])==1,reason)
+    colour=fills[0][0]
+    if colour.tag==qn('a:schemeClr'):
+        accent=colour.get('val','')
+        need(len(colour)==0 and re.fullmatch(r'accent[1-6]',accent),reason)
+        layout=slide.slide_layout
+        master=layout.slide_master
+        for part in (slide.part,layout.part,master.part,chart.part):
+            need(not any(r.reltype.endswith('/themeOverride') for r in part.rels.values()),reason)
+        for elem in (slide._element,layout._element,chart._chartSpace):
+            need(not elem.xpath('.//a:overrideClrMapping'),reason)
+        maps=master._element.xpath('./p:clrMap')
+        need(len(maps)==1 and maps[0].get(accent)==accent,reason)
+        themes=[r for r in master.part.rels.values() if r.reltype==RT.THEME]
+        need(len(themes)==1 and not themes[0].is_external,reason)
+        theme=etree.fromstring(themes[0].target_part.blob,
+                               etree.XMLParser(resolve_entities=False,no_network=True))
+        shades=theme.findall('./'+qn('a:themeElements')+'/'+qn('a:clrScheme')+'/'+qn('a:'+accent))
+        need(len(shades)==1 and len(shades[0])==1,reason)
+        colour=shades[0][0]
+    need(colour.tag==qn('a:srgbClr') and len(colour)==0 and
+         re.fullmatch('[0-9A-Fa-f]{6}',colour.get('val','')),reason)
+    return list(bytes.fromhex(colour.get('val')))
+
+def chart_model(chart,rows,slide):
     xp=chart._chartSpace.xpath
     need(len(xp('.//c:plotArea/c:barChart'))==1 and xp('.//c:barChart/c:grouping/@val')==['clustered']
          and xp('.//c:barDir/@val')==['col'],'check ungrouped or non-column chart manually')
@@ -148,11 +182,10 @@ def chart_model(chart,rows):
     need(len(set(cats))==len(cats) and all(s['cat']['values']==cats for s in rows),'inconsistent chart categories')
     out=[]
     for s,r in zip(xp('.//c:barChart/c:ser'),rows,strict=True):
-        colors=s.xpath('./c:spPr/a:solidFill/a:srgbClr/@val')
-        need(len(colors)==1 and re.fullmatch('[0-9A-Fa-f]{6}',colors[0]),'need an explicit visible series colour')
+        rgb=series_colour(s,slide,chart)
         vals=r['val']['values']
         need(all(x>0 and (axis.maximum_scale is None or x<=axis.maximum_scale) for x in vals),'review hidden or clipped bar')
-        out.append(dict(rgb=list(bytes.fromhex(colors[0])),name=r['tx']['values'][0],values=vals))
+        out.append(dict(rgb=rgb,name=r['tx']['values'][0],values=vals))
     need(len(set(tuple(s['rgb'])for s in out))==len(out),'indistinguishable series colours')
     return cats,out,show
 
@@ -161,7 +194,7 @@ def rendered(prs,pdf,changes,data):
     change,=[q for q in changes if q['kind']=='chart']
     num=change['page']
     graph,=[x for x in prs.slides[num-1].shapes if x.shape_id==change['shape']]
-    cats,series,show=chart_model(graph.chart,data[str(num)+'/'+str(graph.shape_id)])
+    cats,series,show=chart_model(graph.chart,data[str(num)+'/'+str(graph.shape_id)],prs.slides[num-1])
     def mid(r):return (r[0]+r[2])/2
     def close(a,b):return len(a)==len(b) and max(abs(x-y)for x,y in zip(a,b))<=3
     with fitz.open(pdf)as doc:
