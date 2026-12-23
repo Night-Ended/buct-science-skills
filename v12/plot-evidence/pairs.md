@@ -1,4 +1,4 @@
-此页的点同色同形。若要求图上直接读出每个点的组别，按[原表入口](原表.md)选择 association。
+此页的点同色同形。若要求图上直接读出每个点的组别，按[原表入口](originals.md)选择 association。
 
 先读任务、字典、实际字段和输出要求。仅限明确授权的线性坐标、英文标签、同样大小的点和同页的描述相关表。不能将推断、组间因果比较、分类柱图或时序趋势改成散点。未给映射时先按字典核定映射，不能凭命名猜测。
 由使用者核准映射后，运行 python -B /skills/weekly-skill/relations.py。运行环境提供只读 /input、空 /app/output 和 Python 3.11、Matplotlib、NumPy。完整重放需携带 relations.py、contract.py 和 source.py，保持同一工作区布局，先复核 qa.json 的输入散列。

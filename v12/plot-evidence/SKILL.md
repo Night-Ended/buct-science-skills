@@ -8,12 +8,12 @@ description: 从 SQLite、CSV、TSV 或 XLSX 按任务选择分类比较、构�
 
 | 工单 | 入口与限制 |
 |---|---|
-| 比较各类各占多少，按唯一编号计数 | 核实分母、空组和重复测量，使用[原表入口](原表.md)的 composition。按件数从零起画柱，标出件数和百分比。 |
-| 两项测量要按类别区分样本，同时给出各组及总体 Pearson r | 优先使用[原表入口](原表.md)的 association。类别用点形和颜色双重编码，两轴位置保留原值。 |
-| 单张原表，要求从原件重画分类均值与 SD 或 SE、无分层散点或年、日、周宽表趋势 | 先读[原表入口](原表.md)，核准列名、缺测和任务边界后，在工作区写 spec.json，执行 python3 -B "$S/make.py" --map /app/work/spec.json。只需语义映射，不用手写转换程序。 |
-| 单表 SQLite，比较各类测量值与样本标准差 | 按下文准备工作区映射，运行 python3 -B "$S/groups.py" --mapping /app/work/fields.json。CSV 或其他误差定义另见[分类说明](类别.md)。 |
-| 允许所有点同色同形，仅需在附表区分组别 | 按[配对说明](配对.md)核实映射，再运行 python3 -B "$S/relations.py"。不允许通过横向避让改变连续读数。 |
-| 已明确逐日或逐年观测计划和缺测规则，1–3 个系列 | 按[时间说明](日历.md)核实 data.csv 与 plan.json，运行 python3 -B "$S/run.py"。不得补线或以分类点图代替真实时间间距。 |
+| 比较各类各占多少，按唯一编号计数 | 核实分母、空组和重复测量，使用[原表入口](originals.md)的 composition。按件数从零起画柱，标出件数和百分比。 |
+| 两项测量要按类别区分样本，同时给出各组及总体 Pearson r | 优先使用[原表入口](originals.md)的 association。类别用点形和颜色双重编码，两轴位置保留原值。 |
+| 单张原表，要求从原件重画分类均值与 SD 或 SE、无分层散点或年、日、周宽表趋势 | 先读[原表入口](originals.md)，核准列名、缺测和任务边界后，在工作区写 spec.json，执行 python3 -B "$S/make.py" --map /app/work/spec.json。只需语义映射，不用手写转换程序。 |
+| 单表 SQLite，比较各类测量值与样本标准差 | 按下文准备工作区映射，运行 python3 -B "$S/groups.py" --mapping /app/work/fields.json。CSV 或其他误差定义另见[分类说明](groups.md)。 |
+| 允许所有点同色同形，仅需在附表区分组别 | 按[配对说明](pairs.md)核实映射，再运行 python3 -B "$S/relations.py"。不允许通过横向避让改变连续读数。 |
+| 已明确逐日或逐年观测计划和缺测规则，1–3 个系列 | 按[时间说明](calendar.md)核实 data.csv 与 plan.json，运行 python3 -B "$S/run.py"。不得补线或以分类点图代替真实时间间距。 |
 
 如果任务给的是严格限高，单原表的日程入口 make.py 按整像素向下取整。专用 run.py 使用计划中的画布尺寸并取最近像素，务必先留足取整余量，核对成品三种格式。分类图含重复期次时按原表说明另填 period_rule，缺少有效范围时先查任务和字典。
 
