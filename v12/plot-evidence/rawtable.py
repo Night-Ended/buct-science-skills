@@ -120,6 +120,9 @@ def extract(src,m,roles):
           for role,k in roles.items()), "verify field names and row ID against "+str(header))
     result, seen, kinds = [], {}, {}
     for i,(r,loc) in enumerate(rd,1):
+        # XLSX may physically omit empty trailing cells. Never infer CSV columns.
+        if m.get("sheet") and m.get("kind")=="calendar" and 0<len(r)<len(header):
+            r = list(r)+[None]*(len(header)-len(r))
         check(i<=5000 and len(r)==len(header), f"{loc} inconsistent width or >5000 rows")
         row = dict(zip(header,r))
         row["@line"] = loc.get("first_line",loc.get("row"))
@@ -148,6 +151,12 @@ def extract(src,m,roles):
     check(isinstance(codes,list) and all(type(t) in (int,float,str,type(None)) for t in codes),
           "confirm missing codes and their storage types")
     for rec in result:
+        for role in ("id","source_row","time"):
+            if role not in rec["raw"] or (role=="id" and m["id"] not in header):
+                continue
+            v=rec["raw"][role]
+            check(not any(type(code) is type(v) and code==v for code in codes),
+                  f"{m['source']} {rec['location']} {roles[role]}={v!r} 缺测码与编号、原行或日期冲突。请核对字典适用范围后重画。")
         if "group" in rec["raw"]:
             level = rec["raw"]["group"]
             check(not any(type(c)==type(level) and c==level for c in codes),

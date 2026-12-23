@@ -243,14 +243,14 @@ def distinguish(projection, coordinate, raw, row, col, stage):
          f"原值不同但{stage}重合，精度不足，已停止出图")
 
 
-def calendar(p, data, issues):
+def calendar(p, data, issues, *, missing_cells=None):
     wide = p["layout"] == "wide"
     day = p["grain"] in ("day", "week")
     names, codes = p["series"], p["missing"]
     need(p["layout"] in ("long", "wide") and p["grain"] in ("day", "week", "year"),
          "plan.json layout/grain")
     need(isinstance(names, list) and 1 <= len(names) <= 3 and
-         isinstance(codes, list) and all(isinstance(c, str) for c in codes),
+         isinstance(codes, list) and (missing_cells is not None or all(isinstance(c, str) for c in codes)),
          "plan.json series/missing")
     columns = [p["time"], p["id"], p["units"]] + (names if wide else [p["group"], p["value"]])
     need(all(isinstance(c, str) and c.strip() for c in columns + names + [p["unit"], p["ylabel"]])
@@ -321,7 +321,8 @@ def calendar(p, data, issues):
                 continue
             col = s if wide else p["value"]
             raw = r[col]
-            if raw not in codes:
+            is_code = raw in codes if missing_cells is None else (line,col) in missing_cells
+            if not is_code:
                 if (not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", raw)
                     or not math.isfinite(float(raw))
                     or (float(raw) == 0 and re.search("[1-9]", re.split("[Ee]", raw)[0]))):
@@ -333,7 +334,7 @@ def calendar(p, data, issues):
                     issues.append(loc + f"{col}={raw!r} " + str(e))
                     continue
             obs[k] = dict(source_line=line, id=ident, field=col, raw=raw,
-                          status="missing_code" if raw in codes else "observed")
+                          status="missing_code" if is_code else "observed")
     rows = []
     for j, s in enumerate(names):
         for i, t in enumerate(dates):
@@ -608,7 +609,7 @@ def verify_locators(dst,gaps):
             need(abs(g["tip_x_pt"]-g["center_x_pt"])<.002, f"plot.svg 定位偏差 {key}")
 
 
-def gap_caption(gaps,caption):
+def gap_caption(gaps,caption,*,mapped=False):
     if not gaps["total"]:
         return
     caption.append(f"共 {gaps['total']} 段缺测，其中 {gaps['internal']} 段两侧有实测点。"
@@ -639,10 +640,11 @@ def gap_caption(gaps,caption):
                 detail = ("两端分别同值" if path["exact"] else
                           "两端读数未全部相同，最大纵向偏差 %.3g pt"%max(path["end_dy_pt"]))
                 notes.append(f"{path['series']}有逐期实测并连线（{detail}），勿据此补读{g['series']}。")
+            ends = ((f"追踪表 source_line 值 {g['left']['source_line']}、{g['right']['source_line']}") if mapped else
+                    (f"源表第 {g['left']['source_line']}、{g['right']['source_line']} 行"))
             label = "图上未标，" if g["locator"]!="shown" else ""
             caption.append(f"{g['gap_id']} {label}{g['series']} {span} 断线（无行 {g['absent']} 期，"
-                           f"缺测码 {g['missing_code']} 期），两端为源表第 {g['left']['source_line']}、"
-                           f"{g['right']['source_line']} 行。"+"".join(notes))
+                           f"缺测码 {g['missing_code']} 期），两端为{ends}。"+"".join(notes))
     caption.append("逐段来源见 trace.csv 的 gap_id 与 qa.json 的 gaps.runs。"
                    +("其他系列的行号及编号见 other_paths。" if gaps["with_other_path"] else ""))
 
@@ -901,7 +903,7 @@ def render(dst, p, dates, rows, dictionary):
     caption[:0] = source_note(dictionary,names,rows)
     can_name = set(map(ord,"缺测、/")) <= fm.get_font(font.fname).get_charmap().keys()
     locate(fig,box,W,H,gaps,fp,can_name)
-    gap_caption(gaps,caption)
+    gap_caption(gaps,caption,mapped=p.get("mapped_table",False))
     trace(dst, rows)
     if gaps["shown"]:
         fig.savefig(dst/"plot.svg", dpi=dpi, metadata={"Date":None})
@@ -947,6 +949,7 @@ def render(dst, p, dates, rows, dictionary):
 
 def run(src, dst):
     dst.mkdir(parents=True, exist_ok=True)
+    need(not any(dst.iterdir()),"请使用新的空输出目录，保留现有成品")
     issues = []
     out = dict(case_id=None, status="blocked", sources={}, change_log=[],
                uncertainty=["缺测原因、测量误差与代表性无法从读数确定"])

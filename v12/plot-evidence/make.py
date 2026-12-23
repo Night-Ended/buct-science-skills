@@ -143,6 +143,7 @@ def trend(src,d,m,p):
     for j,s in enumerate(p["series"]):
         roles[f"v{j}"] = label(s)
     info = extract(src,m,roles)
+    missing_cells = set()
     with io.StringIO(newline="") as buf:
         wr = csv.writer(buf,lineterminator="\n")
         wr.writerow([m["id"],p["time"],*p["series"],"__unit"])
@@ -152,14 +153,21 @@ def trend(src,d,m,p):
             if p.get("date_format")=="YYYYMMDD":
                 check(re.fullmatch(r"[0-9]{8}", date),f"{rec['location']} invalid date {date!r}")
                 date = datetime.strptime(date,"%Y%m%d").date().isoformat()
-            check(all(type(v) in (str,int,float) and not re.search(r"[\r\n]",str(v)) for v in r.values()),
+            for j,field in enumerate(p["series"]):
+                value = r[f"v{j}"]
+                if any(type(value) is type(code) and value==code for code in p["missing"]):
+                    missing_cells.add((rec["record"]+1,field))
+                else:
+                    check(value is not None,f"{m['source']} {rec['location']} {field}: NULL 未获缺测授权，请核准字典")
+            check(all((v is None and k.startswith("v")) or
+                      (type(v) in (str,int,float) and not re.search(r"[\r\n]",str(v))) for k,v in r.items()),
                   f"{rec['location']} NULL or multiline field requires explicit handling")
             wr.writerow([r["id"],date,*[r[f"v{j}"] for j in range(len(p["series"]))],
                          r.get("unit",p["unit"])])
         data = buf.getvalue()
-    cfg = dict(p, layout="wide", id=m["id"], units="__unit", dpi=300, cap_height=True)
+    cfg = dict(p, layout="wide", id=m["id"], units="__unit", dpi=300, cap_height=True, mapped_table=True)
     issues = []
-    dates, rows = calendar(cfg,data,issues)
+    dates, rows = calendar(cfg,data,issues,missing_cells=missing_cells)
     if issues:
         def raw_line(hit):
             n = int(hit[1] or hit[2])-2
@@ -172,6 +180,8 @@ def trend(src,d,m,p):
     trace(d,rows)
     render(d,cfg,dates,rows,(src/m["dictionary"]).read_text(encoding="utf-8-sig"))
     qa = parse(d/"qa.json")
+    qa["missing_cells"] = [dict(record=n-1,field=field) for n,field in sorted(missing_cells)]
+    qa["source_line"] = "trace.csv source_line minus one is record in original.json. Use location for the original row."
     stats = []
     text = (d/"caption.txt").read_text()
     for s in p["series"]:
