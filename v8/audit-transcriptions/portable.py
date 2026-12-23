@@ -66,6 +66,7 @@ def package(folder, args, sources, programs, primary):
     dest = folder / "replay"
     dest.mkdir()
     recipe = dict(sources={}, files={}, primary=primary, dictionary=None, sources_extra=args.source,
+                  absolute=args.absolute,
                   bind=args.bind, roster=args.roster, approve=args.approve)
     for name, expected in programs.items():
         raw = (HERE / name).read_bytes()
@@ -117,7 +118,7 @@ def main():
     need({p.name for p in HERE.glob("*.py")} == {k for k in r["files"] if k.endswith(".py")}
          and "run.py" in r["files"], "复跑程序清单不符")
     cmd = [sys.executable, "-E", "-s", "-B", str(checked(HERE,"run.py")),
-           "--input",str(src),"--output",str(out),"--portable"]
+           "--input",str(src),"--output",str(out),"--portable","--from-recipe"]
     if r["dictionary"]:
         need(r["dictionary"] in r["files"],"缺字典记录")
         cmd += ["--dictionary", str(checked(HERE,r["dictionary"]))]

@@ -98,7 +98,7 @@ def validate(spec, result, stage, destination, digest, extra_paths=None):
     return errors
 
 
-def source_name(entry, where, root):
+def source_name(entry, where, root, absolute=None):
     """同一清单项的显式路径必须一致。name 仅在没有专用路径字段时用作文件名。"""
     fields = [k for k in ("file", "path", "relative_path") if k in entry]
     if not fields:
@@ -110,8 +110,17 @@ def source_name(entry, where, root):
         path = Path(value)
         require(".." not in path.parts, where, "输入路径包含上级目录")
         if path.is_absolute():
-            require(path.is_relative_to(root), where, "输入文件在输入根目录之外")
-            path = path.relative_to(root)
+            original = str(path)
+            if absolute is not None and original in absolute:
+                relative = Path(absolute[original])
+                require(relative.parts and not relative.is_absolute() and ".." not in relative.parts
+                        and path.parts[-len(relative.parts):] == relative.parts, where, "复算原件相对位置不符")
+                path = relative
+            else:
+                require(path.is_relative_to(root), where, "输入文件在输入根目录之外")
+                path = path.relative_to(root)
+                if absolute is not None:
+                    absolute[original] = path.as_posix()
         resolved[key] = path.as_posix()
     require(len(set(resolved.values())) == 1, where, f"路径冲突 {resolved!r}")
     return next(iter(resolved.values()))
@@ -144,7 +153,7 @@ def verify_table(table, index, root, data):
 HASH_KEYS = {"sha256", "sha256_hex", "digest", "hash", "checksum"}
 
 
-def verify_sources(case, read, load_json, root, pinned):
+def verify_sources(case, read, load_json, root, pinned, absolute=None):
     """检查清单列出的每一项，包括没有参与计算的附表。摘要基于原始字节。"""
     checks = []
 
@@ -152,7 +161,7 @@ def verify_sources(case, read, load_json, root, pinned):
         if isinstance(entry, str):
             entry = {"path": entry}
         require(isinstance(entry, dict), where, "清单项须为文件名或对象")
-        name = source_name(entry, where, root)
+        name = source_name(entry, where, root, absolute)
         verify_bytes(entry, read(name), where, name)
         if HASH_KEYS.intersection(entry):
             pinned.add(name)

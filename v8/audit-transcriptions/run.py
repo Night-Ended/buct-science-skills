@@ -160,7 +160,7 @@ def build(args, folder):
 
         pinned = set()
         result["verified_inputs"] = verify_sources(
-            case, read, lambda name: load(name, manifest=True), args.input, pinned)
+            case, read, lambda name: load(name, manifest=True), args.input, pinned, args.absolute["inputs"])
         bindings = {}
         def record_binding(t):
             file = t["file"]
@@ -208,6 +208,21 @@ def build(args, folder):
             summary, exceptions = portable.summarize(rows, q, folder / FILES["report"])
             result.update(result=summary, exceptions=exceptions, replay=portable.ENTRY)
             extra_paths["replay"] = portable.ENTRY
+        # 只复用首次按合同验证过的绝对文件指针，重放期间不打开旧目录。
+        for k, name in {**FILES, **extra_paths}.items():
+            rule = spec.get(k, {})
+            for kind in ("value", "const"):
+                label = rule.get(kind)
+                if not isinstance(label, str) or not Path(label).is_absolute():
+                    continue
+                recorded = args.absolute["outputs"]
+                if label in recorded and recorded[label] == name and label.endswith("/"+name):
+                    actual = str(args.output / name)
+                    if label != actual:
+                        result.setdefault("relocated", {})[k] = {"declared": label, "actual": actual}
+                        rule[kind] = actual
+                elif label in (str(args.output / name), str(args.output_label / name)):
+                    recorded[label] = name
         hashes = {p: digest(folder / p) for p in FILES.values()}
         if args.portable:
             hashes.update(portable.package(folder, args, sources, result["code_sha256"], hashes))
@@ -242,7 +257,8 @@ def build(args, folder):
             result["uncertainty"].append("仅记录本次所读内容，无预期摘要可比对。须复核原件 " + dump(unbound))
         result["sources"] = list(sources)
         for k, name in {**FILES, **extra_paths}.items():
-            path = spec.get(k, {}).get("value")
+            rule = spec.get(k, {})
+            path = rule.get("value",rule.get("const"))
             if path in (str(args.output / name), str(args.output_label / name)):
                 result[k] = path
         result["checks"].append("output_contract")
@@ -312,7 +328,15 @@ def main():
     parser.add_argument("--roster",nargs=2,metavar=("完整名册","位置列"))
     parser.add_argument("--approve",help="逐项核对预览后抄录 token，勿自动确认")
     parser.add_argument("--portable", action="store_true", help="交付汇总、异常索引和可脱包重跑的源码目录")
+    parser.add_argument("--from-recipe", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    args.absolute = {"inputs": {}, "outputs": {}}
+    if args.from_recipe:
+        require(args.portable, "replay", "迁移仅用于独立复算")
+        snapshot = json.loads((HERE/"recipe.json").read_text(encoding="utf-8"))
+        args.absolute = snapshot["absolute"]
+        for relative in args.absolute["inputs"].values():
+            require(relative in snapshot["sources"], "replay", "未封存的输入指针")
     args.input = args.input.resolve()
     require(not args.output.is_symlink(), str(args.output), "输出目录不能是符号链接")
     args.output_label = args.output.absolute()
