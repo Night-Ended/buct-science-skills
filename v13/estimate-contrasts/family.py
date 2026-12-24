@@ -3,7 +3,7 @@ from pathlib import Path
 from itertools import combinations
 from fractions import Fraction
 from collections import Counter
-import sys, platform, argparse, sqlite3
+import sys, platform, argparse, sqlite3, csv
 import run, inference, present
 from contract import require, Conflict, digest, check_dest
 from mapping import inside
@@ -264,10 +264,11 @@ def main():
     dest=args.output.resolve();check_dest(src,dest)
     require(not dest.exists() or not any(dest.iterdir()),'请指定新空目录')
     result=dict(status='partial',sources=[],changes=[],uncertainties=[],artifacts=[])
-    trace={};payload={}
+    trace={};payload={};req=[]
     try:
         case=run.document(inside(src,'case.json').read_bytes(),'case.json')
         result['case_id']=case.get('case_id')
+        req=case.get('output_contract')
         cfg=run.document(args.plan.read_bytes(),'plan',decimal=True)
         plans(cfg)
         names=['task.md',cfg['dictionary'],cfg['file']]
@@ -289,7 +290,6 @@ def main():
         case,chain=inputs(src,bound,names)
         result['sources']=[dict(path=p,sha256=h)for p,h in chain.items()]
         allowed={'status','case_id','changes','sources','uncertainties','artifacts','statistics','report','trace','figures'}
-        req=case['output_contract']
         require(type(req)is list and all(k in allowed for k in req),'需按实际输出合同另行适配')
         cite=reference(src,cfg)
         data=calculate(src,cfg,trace)
@@ -309,9 +309,20 @@ def main():
         result.update(status='complete',trace='trace.json',statistics='statistics.json',report='report.md',
                       figures=[x['plot']for x in data['outcomes']],changes=['逐指标核对完整来源和单位，按列处理缺测，合并校正'],
                       uncertainties=['独立单位和样本代表性需由原研究确认。诊断不能证明假设。'])
-    except (ValueError,ArithmeticError,KeyError,OSError,TypeError,sqlite3.Error)as e:
+    except (ValueError,ArithmeticError,KeyError,OSError,TypeError,sqlite3.Error,csv.Error)as e:
         issues=getattr(e,'issues',[str(e)])
+        if isinstance(e,csv.Error):
+            issues=[f"CSV 格式错误，请检查表头和引号：{e}"]
         result.update(status='partial',uncertainties=[str(s) for s in issues]+['请按原件核准记录、字段、设计和完整比较族，在新空目录从头复核。'],trace='trace.json')
+        # Keep requested fields without inventing paths for missing products.
+        missing=[]
+        if isinstance(req,list):
+            for key in req:
+                if isinstance(key,str) and key not in result:
+                    result[key]=[] if key=='figures' else None
+                    missing.append(key)
+        if missing:
+            result['uncertainties'].append('以下字段未生成，暂留空值：'+'、'.join(missing))
         payload={}
     payload['trace.json']=run.encoded(trace)
     result['artifacts']=[dict(path=n,sha256=digest(v if type(v)is bytes else v.encode()))for n,v in sorted(payload.items())]
