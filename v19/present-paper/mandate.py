@@ -47,7 +47,7 @@ def vet_text(v,place):
     rules += [r"\b(?:not|no|never|without|forbid|refrain from) (?:any |extra |saving |producing |generating |creating |exporting )?(?:slide )?(?:previews?|exports?|pngs?|pdfs?|copies|renderings?)\b",
               r'\b(?:only|solely) (?:a |an |the )?(?:summary|report|review|audit|outline|text|json)\b',
               r'(?:仅限|只限)(?:审核|审阅|文字|文本|大纲|核验)|(?:禁止|不许|不得|请勿)(?:发出|输出|制作|创建|出具|发布|另存|生成)']
-    rules.extend([rf"\b(?:withhold|ban|do not issue|hold back|suspend) (?:\w+ ){{0,4}}{obj}\b",
+    rules.extend([rf"\b(?:withhold all|ban|do not issue|hold back|suspend) (?:\w+ ){{0,4}}{obj}\b",
                   r"\b(?:until|pending|awaiting|only after|subject to) (?:\w+ ){0,4}(?:approval|review|consent|permission|confirmation|confirm|clearance|authorization)\b"])
     for expr in rules:
         hit=re.search(expr,text)
