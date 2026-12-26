@@ -8,12 +8,14 @@ from pathlib import Path
 from pptx import Presentation
 from io import BytesIO
 from contract import parse, digest
+from run import check_quote
 from opc import Package, need, xp, one, RID, series_values
 
 PRES = "ppt/presentation.xml"
 
 
-def numeric_span(full, start, end):
+def numeric_span(full, start, end, nodes=()):
+    check_quote(full, start, end, nodes)
     if full[start].isdigit() and start:
         need(full[start-1] not in ".+-−" and not full[start-1].isdigit()
              and not re.search(r"\d[,，]$", full[:start]), "partial number or sign")
@@ -41,7 +43,7 @@ def change_text(node, change):
         idx = change["run"]
         need(type(idx) is int and idx >= 0 and runs[idx].text == old, "original run")
         start = sum(len(r.text or "") for r in runs[:idx])
-        numeric_span(full, start, start + len(old))
+        numeric_span(full, start, start + len(old), runs)
         runs[idx].text = new
     else:
         start = change.get("start", full.find(old))
@@ -53,7 +55,7 @@ def change_text(node, change):
             "missing or ambiguous span",
         )
         end = start + len(old)
-        numeric_span(full, start, end)
+        numeric_span(full, start, end, runs)
         pos, remain = 0, new
         for r in runs:
             val = r.text or ""
@@ -160,6 +162,9 @@ def edit(src, changes, out):
                 )
                 if int(one(xp(s, "./*/p:cNvPr")).get("id")) == c["shape"]
             )
+        need(not any(x.get("noTextEdit") in ("1", "true")
+                     for x in xp(obj, "./p:nvSpPr/p:cNvSpPr/a:spLocks")),
+             "object text locked")
         if kind == "chart":
             ref = one(xp(obj, ".//c:chart"))
             # Reject references shared by other shapes or charts.

@@ -21,11 +21,23 @@ R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 SIGN = r"[-+−±∓‐‑‒–﹣－＋]"
 NUMBER = re.compile(
     rf"(?:{SIGN}\s*)?(?:\d+(?:[.,，．_\u2009\u202f\u00a0]\d+)*|[.．]\d+)"
-    rf"(?:[eE]{SIGN}?\d+|\s*[×·]\s*10(?:\^{SIGN}?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))?"
+    rf"(?:[eE]{SIGN}?\d+|\s*[×·]\s*10\s*(?:\^?\s*{SIGN}?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))?"
 )
 
 
-def check_quote(text, start, stop):
+def check_quote(text, start, stop, nodes=()):
+    # Flattening runs hides typographic exponents. A partial edit must not
+    # separate the raised or lowered text from its numeric base.
+    i = 0
+    for n in nodes:
+        j = i + len(n.text or "")
+        pr = n.getparent().find(A + "rPr")
+        if pr is not None and int(pr.get("baseline", "0")) and i:
+            left = text[:i].rstrip()
+            if left and (left[-1].isdigit() or left[-1] in ")]"):
+                require(not any(len(left) <= k < j for k in (start, stop)),
+                        "上下标与数值须一并核对")
+        i = j
     for number in NUMBER.finditer(text):
         require(not any(number.start() < edge < number.end() for edge in (start, stop)),
                 "截断科学数值，请连同符号、小数和指数完整引用")
@@ -107,7 +119,7 @@ def replace(obj, old, new):
     require(hit is not None, "未找到完整原文，检查段落、换行、域和空格")
     nodes, before, start = hit
     stop = start + len(old)
-    check_quote(before, start, stop)
+    check_quote(before, start, stop, nodes)
     # Keep each unchanged character with its original run. Distribute a
     # replacement across touched styles, anchoring insertions to a neighbour.
     owner = [k for k, n in enumerate(nodes) for _ in (n.text or "")]
