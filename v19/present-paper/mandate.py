@@ -22,6 +22,7 @@ def vet_text(v,place):
     need(type(v)is str,place+' must be plain text')
     text=' '.join(v.split()).lower().replace('’',"'")
     text=re.sub(r'\bno (?:extra |additional )?(?:images?|previews?|copies|files?) (?:(?:are|is) )?(?:needed|required|necessary)\b','',text)
+    text=PARTIAL_BAN.sub(' ',text)
     ban=r"(?:do not|don't|never|forbid(?:den)?|without permission|not permitted|not allowed|may not|must not|shall not|cannot|no|avoid)"
     obj=r'(?:previews?|render(?:ing|s)?|exports?|p(?:ng|df|ptx?)s?|images?|slides?|decks?|presentations?|deliverables?|attachments?|copies|files?)'
     act=r'(?:export|generate|render|save|write|output|return|create|issue|deliver|copy|produce|provide|attach)'
@@ -43,6 +44,39 @@ ALLOW={'preview','previews','pdf','png','pngs','pptx','output','outputs','files'
 RELEVANT=re.compile(r'(?:^|_)(?:allow\w*|authori[zs]\w*|permission\w*|permitted|can|may|edit\w*|modify\w*|modifiable|start\w*|original|existing|input_deck|base_deck|source_deck|deck|presentation|export\w*|preview\w*|render\w*|pdf|png|pptx|copy|copies|save|outputs?|delivery|deliverables?|files?|format\w*|require\w*|must|only|enabled|disabled|lock\w*|freez\w*|frozen|protect\w*|preserve\w*|keep|readonly|read_only|no|not|deny\w*|disallow\w*|forbi\w*|prohibit\w*|write|allowed|scope|limi\w*|restrict\w*|block\w*|policy|constraints?|condition\w*|min|max|time|timing|duration\w*|page\w*|slides?|count|template|layouts?|seconds|approval|signoff|status|obligations?|changes?|modes?)(?:_|$)|禁|权限|许可|签发|撤|锁|原稿|起始|冻结|预览|导出|只读|限制')
 START={'starting','starting_deck','starting_pptx','starting_file','source_deck','base_deck','existing_deck','original_deck','input_deck','starting_presentation','source_presentation','starting_slides'}
 def pos(x):return type(x)in (int,float) and math.isfinite(x) and x>0
+ONLY={'read_only','readonly','review_only','verification_only','audit_only','report_only','json_only','no_files','dry_run','requires_approval'}
+PARTIAL={'allow_partial','allow_partial_delivery','allow_partial_output','partial_allowed','partial_delivery_allowed'}
+NEGATIVE={'no_partial','no_partial_delivery','deny_partial','partial_forbidden','complete_only'}
+# Negative statements applying only to incomplete artifacts do not stop a
+# complete presentation. Keep every surrounding restriction in the text.
+PARTIAL_BAN=re.compile(
+    r"\b(?:do not|never|must not|cannot|don't) (?:issue|send|submit|deliver|export|provide|attach|return|release) (?:any |a |an )?(?:partial(?:ly corrected)?|incomplete) (?:slides?|files?|drafts?|presentations?|outputs?|decks?|deliverables?|results?|copies|pptx|pdf)\b"
+    r"|\bno (?:partial|incomplete) (?:files?|deliver(?:y|ies)|results?|outputs?|drafts?|slides?|submissions?)\b"
+    r"|\b(?:partial|incomplete) (?:files?|deliver(?:y|ies)|outputs?) (?:is |are )?(?:not allowed|not permitted|prohibited|forbidden)\b"
+    r"|(?:禁止|不得|不允许|不要|不可)(?:部分交付|部分出稿|交付半成品|提交不完整稿件|交付不完整稿件)",re.I)
+
+def may_issue_partial(case,work,material,plan,task):
+    # Only the client can grant this. Every source may narrow it.
+    grants=[];denials=[]
+    def visit(v,path):
+        if isinstance(v,list):
+            for j,u in enumerate(v):visit(u,path+f'[{j}]')
+        if not isinstance(v,dict):return
+        for name,x in v.items():
+            k=key(name);loc=path+'.'+name
+            if k in PARTIAL|NEGATIVE:
+                need(type(x)is bool,loc+' must be boolean')
+                if (k in PARTIAL) != x:denials.append(loc)
+                elif k in PARTIAL and path in ('case','workorder'):grants.append(loc)
+            elif isinstance(x,(list,dict)):visit(x,loc)
+            elif isinstance(x,str) and k in TEXT|VARIANTS|{'title','description'} and PARTIAL_BAN.search(' '.join(x.split())):
+                denials.append(loc)
+    for obj,path in [(case,'case'),(work,'workorder'),(material,'material'),(plan,'plan')]:visit(obj,path)
+    if PARTIAL_BAN.search(' '.join(task.split())):denials.append('task.md')
+    if denials:return 'partial delivery excluded by '+', '.join(denials)
+    if not grants:return 'no explicit partial delivery grant'
+    return True
+
 def enforce(root,case,work,*,route='folio',times=None,plan=None,inspect=False):
     root=Path(root)
     need(type(case)is dict and type(work)is dict,'case and work order must be objects')
@@ -66,6 +100,13 @@ def enforce(root,case,work,*,route='folio',times=None,plan=None,inspect=False):
         if route=='folio' and actual_layouts is not None:
             need(len(selected)==len(actual_layouts) and all(not x or x==y for x,y in zip(selected,actual_layouts)),'plan.layout conflicts with workorder.layouts')
     need(work.get('mode','create')=='create','only mode=create is covered')
+    task=(root/'task.md').read_text(encoding='utf-8-sig') if (root/'task.md').is_file() else ''
+    if route=='correction':
+        from resolve import policy
+        need(type(count)is int and type(work.get('correction'))is dict,'missing correction assignment')
+        targets,n,allowed=policy(task,work,count)
+        need(allowed<={'figure','locator'},'only figure or locator may change')
+        need(type(work['correction']['preserve'])is list and all(type(i)is int for i in work['correction']['preserve']),'invalid preservation list')
     def walk(data,place,restricted=False):
         if isinstance(data,list):
             for j,v in enumerate(data):
@@ -82,6 +123,12 @@ def enforce(root,case,work,*,route='folio',times=None,plan=None,inspect=False):
                     if isinstance(rec,str):continue
                     need(type(rec)is dict,p+' requires a file record')
                     walk({k:z for k,z in rec.items() if k not in ('path','sha256','bytes','size','mime_type','role','type','name')},p+f'[{index}]')
+                continue
+            if k=='correction':
+                need(route=='correction' and place=='workorder' and raw=='correction','use the authorized source correction route only')
+                continue
+            if k in PARTIAL|NEGATIVE:
+                need(type(v)is bool,p+' requires a boolean')
                 continue
             if k=='required_figure':
                 if route=='compact':continue
@@ -116,7 +163,7 @@ def enforce(root,case,work,*,route='folio',times=None,plan=None,inspect=False):
                 need(isinstance(v,list) and len(v)==count and all(isinstance(n,str) and n for n in v) and v==actual_layouts,p+' layout conflict');continue
             if k in ('template','primary'):
                 need(isinstance(v,str) and v==(work if k=='template'else mat).get(k),p+' does not identify the same file');continue
-            if k in ('allow_partial','replace_template_demo') and type(v)is bool and not restricted:continue
+            if k=='replace_template_demo' and type(v)is bool and not restricted:continue
             if k in ('table_requirements','table','order','places','brand') and not restricted and route!='folio':
                 if isinstance(v,(list,dict)):
                     for item in (v if type(v)is list else [v]):
@@ -154,19 +201,21 @@ def enforce(root,case,work,*,route='folio',times=None,plan=None,inspect=False):
             if re.fullmatch(r'plan[.]slides\[[0-9]+\]',place) and name=='scope' and type(value)is str:
                 vet_text(value,place+'.scope')
                 continue
-            if label in START or label in VARIANTS or re.search(r'(?:^|_)(?:allow|deny|no|forbid|permit|restrict|permission|authori[sz]ed|permitted|read_only|locked|frozen|allowlist|protected|export|preview|blocked|can|may|editable|allowed)(?:_|$)',label):
+            if label in ONLY|PARTIAL|NEGATIVE|{'correction'} or label in START or label in VARIANTS or re.search(r'(?:^|_)(?:allow|deny|no|forbid|permit|restrict|permission|authori[sz]ed|permitted|read_only|locked|frozen|allowlist|protected|export|preview|blocked|can|may|editable|allowed)(?:_|$)',label):
                 walk({name:value},place)
             elif isinstance(value,(list,dict)):nested(value,place+'.'+name)
     if plan:nested(plan.get('slides',[]),'plan.slides')
     if isinstance(work.get('table'),dict):nested(work['table'],'workorder.table')
-    if plan:
+    if plan and route!='folio':nested({k:v for k,v in plan.items() if k!='slides'},'plan')
+    if plan and route=='folio':
         extra={k:v for k,v in plan.items() if k not in ('slides','layout','paper','template','case','accent','credit','words_per_minute','count','seconds','require_note_sources','replace_samples')}
         if extra:walk(extra,'plan')
     for path in root.rglob('*'):
         if path.suffix.lower() in ('.pptx','.ppt','.pptm','.odp') and path.resolve()!=(root/str(work.get('template',''))).resolve():
             raise ValueError('additional presentation requires clarification: '+str(path.relative_to(root)))
-    if (root/'task.md').exists():vet_text((root/'task.md').read_text(encoding='utf-8-sig'),'task.md')
+    vet_text(task,'task.md')
     validate(case,route,count=count)
+    return may_issue_partial(case,work,mat,plan,task)
 
 def bounds(name,rule,kind,count):
     if not {'minItems','maxItems'}.intersection(rule):return
@@ -182,7 +231,14 @@ def bounds(name,rule,kind,count):
     need(count>=lo and (hi is None or count<=hi),
          f'{name} has {count} items, expected at least {lo}'+('' if hi is None else f' and at most {hi}'))
 
-def validate(case,route='folio',result=None,*,count=None):
+def validate(case,route='folio',result=None,*,count=None,partial=None):
+    if result is not None:
+        status=result.get('status')
+        need(status in ('complete','partial'),'unexpected result status')
+        if status=='partial':
+            details=result.get('exceptions') or result.get('uncertainties') or []
+            need(partial is True,'attachment withheld: '+str(partial or 'no partial permission')+'; '+str(details)[:500])
+        else:need(not result.get('exceptions'),'unresolved exceptions in complete result')
     fields=case.get('output_contract')
     need(isinstance(fields,(dict,list)) and all(isinstance(k,str) and k and k==k.strip() for k in fields)
          and len(set(fields))==len(fields),'need unique root field names')
@@ -234,4 +290,36 @@ def validate(case,route='folio',result=None,*,count=None):
     if result is not None:need(same(result['case_id'],case['case_id']),'unexpected case identifier')
 
 def preflight(src,case,work,route,times=None,plan=None):
-    enforce(src,case,work,route=route,times=times,plan=plan)
+    return enforce(src,case,work,route=route,times=times,plan=plan)
+
+
+def stage(root,dest,prepare):
+    """Build and inspect in scratch. No evidence deck or previews in dest until approved."""
+    import tempfile,shutil,json
+    from deck import check_destination
+    from contract import parse
+    dest=Path(dest)
+    need(not dest.is_symlink(),'no linked destination')
+    dest.mkdir(parents=True,exist_ok=True)
+    check_destination(dest)
+    spec=parse(root/'case.json')
+    with tempfile.TemporaryDirectory() as folder:
+        scratch=Path(folder)
+        try:
+            prepare(scratch)
+            result=parse(scratch/'result.json')
+            need(result['status'] in ('complete','partial'),'missing signoff')
+            paths=sorted(scratch.iterdir(),key=lambda x:x.name=='result.json')
+            check_destination(dest)
+            need(all(not (dest/p.name).exists() and not (dest/p.name).is_symlink() for p in paths),'occupied destination')
+        except Exception as err:
+            why=[str(err)]
+            for name in ('result.json','evidence/result.json'):
+                f=scratch/name
+                if f.is_file():
+                    for item in parse(f).get('exceptions',[]):
+                        if item not in why:why.append(item)
+            with (dest/'result.json').open('x',encoding='utf8')as f:
+                json.dump(dict(case_id=spec['case_id'],status='partial',exceptions=why,content_map=[],compliance_checks=dict(issued=False)),f,ensure_ascii=False,indent=2)
+            raise
+        for p in paths:shutil.move(str(p),dest/p.name)

@@ -69,6 +69,13 @@ def main():
             parse(f)
         return f
 
+    if r.get('status')=='partial' and (r.get('editable_source') or r.get('export_artifact') or r.get('previews')):
+        from mandate import may_issue_partial
+        def obj(name):
+            return parse(inp/name) if (inp/name).is_file() else {}
+        task=(inp/'task.md').read_text(encoding='utf-8-sig') if (inp/'task.md').is_file() else ''
+        grant=may_issue_partial(c,obj('artifacts/slide-workorder.json'),obj('material.json'),obj('plan.json'),task)
+        if grant is not True:errors.append(str(grant))
     for k in spec:
         s = spec[k] if isinstance(spec, dict) and isinstance(spec[k], dict) else {}
         if k not in r:

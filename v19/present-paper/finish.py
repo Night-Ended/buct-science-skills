@@ -30,6 +30,10 @@ def expand(cfg,pdf,working):
 
 
 def finish(plan,I,O,decision=None):
+    from mandate import stage
+    stage(I,O,lambda work:_finish(plan,I,work,decision))
+
+def _finish(plan,I,O,decision):
     def inside(name):
         f=(I/name).resolve()
         require(I in f.parents and f.is_file(),'missing input')
@@ -42,7 +46,21 @@ def finish(plan,I,O,decision=None):
     deck.check_destination(O)
     cfg=parse(plan);pages=cfg['slides'];times=[r['seconds'] for r in pages]
     from mandate import preflight,validate
-    try:preflight(I,spec,w,'finish',times)
+    route='finish'
+    if decision is not None:
+        require(decision['status'] in ('kept','corrected') and decision['selected']==digest(plan)
+                and decision['plan']==digest(I/'plan.json') and decision['order']==digest(I/'artifacts/slide-workorder.json')
+                and decision['task']==digest(I/'task.md') and decision['paper']==digest(pdf),'unverified correction decision')
+        # A caller-supplied digest list alone does not prove a scoped change.
+        # Independently reconstruct and bind the only authorized corrected plan.
+        from photo import prepare
+        import tempfile
+        with tempfile.TemporaryDirectory() as scratch:
+            selected=prepare(I,Path(scratch))
+            require(parse(selected)==cfg and parse(Path(scratch)/'source-decision.json')==decision,
+                    'changed correction or source record')
+        route='correction'
+    try:partial=preflight(I,spec,w,route,times,cfg)
     except ValueError as err:
         if O.is_dir() and not any(O.iterdir()) and not O.is_symlink():
             store(O/'result.json',dict(case_id=spec['case_id'],status='partial',content_map=[],exceptions=[str(err)],compliance_checks=dict(issued=False)))
@@ -80,7 +98,7 @@ def finish(plan,I,O,decision=None):
             page=mapping[entry['slide']-1]
             page['changes'].append({'source_fields':entry['changes'],'scope':entry['allowed']})
     result=store(d/'result.json',dict(case_id=spec['case_id'],status='partial' if issues else 'complete',editable_source=src.name,export_artifact=out.name,content_map=mapping,compliance_checks=checks,exceptions=issues))
-    validate(spec,'finish',parse(result))
+    validate(spec,route,parse(result),partial=partial)
     store(d/'notes-audit.json',notes.audit(pdf,plan,src,result,allow_missing=True))
     shutil.copytree(d/'proof',O/'proof')
     for f in [src,out,submitted,result]:

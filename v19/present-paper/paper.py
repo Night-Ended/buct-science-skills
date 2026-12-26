@@ -223,6 +223,10 @@ def validate(doc, blocks):
 def extract(pdf, out=None, plan=None, scans=None):
     """Return {physical_page.block: record}. Optional JSON additionally wraps metadata."""
     pdf = Path(pdf)
+    if scans:
+        require(not scans.is_symlink() and (not scans.exists() or not any(scans.iterdir())),'use empty scan folder')
+    if out is not None:
+        require(not Path(out).exists() and not Path(out).is_symlink(),'choose a fresh block index')
     blocks, missing = {}, []
     with fitz.open(pdf) as doc:
         for n, p in enumerate(doc, 1):
@@ -236,7 +240,8 @@ def extract(pdf, out=None, plan=None, scans=None):
                 if scans:
                     scans.mkdir(exist_ok=True)
                     img = scans / f"page-{n}.png"
-                    p.get_pixmap(matrix=fitz.Matrix(3, 3), alpha=False).save(img)
+                    with img.open('xb') as f:
+                        f.write(p.get_pixmap(matrix=fitz.Matrix(3,3),alpha=False).tobytes('png'))
                     subprocess.run(
                         [
                             "tesseract",
@@ -257,7 +262,8 @@ def extract(pdf, out=None, plan=None, scans=None):
         pages_without_text=missing,
     )
     if out is not None:
-        Path(out).write_text(json.dumps(data, ensure_ascii=False, indent=2))
+        with Path(out).open('x',encoding='utf8') as fp:
+            json.dump(data,fp,ensure_ascii=False,indent=2)
     if plan:
         validate(parse(plan), blocks)
         print("time and physical text anchors checked; inspect conclusions, graphics and OCR manually", file=sys.stderr)

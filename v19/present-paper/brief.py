@@ -111,6 +111,10 @@ def make(pdf,template,work,p,blocks,dest):
     return maps,audit
 
 def run(I,O):
+    from mandate import stage
+    stage(I,O,lambda work:_build_brief(I,work))
+
+def _build_brief(I,O):
     def path(v):
         f=(I/v).resolve();require(I in f.parents and f.is_file(),'source path');return f
     deck.check_destination(O)
@@ -118,7 +122,7 @@ def run(I,O):
     spec=parse(path('case.json'));work=parse(path('artifacts/slide-workorder.json'));mat=parse(path('material.json'))
     require(not spec.get("table_requirements"), "assigned native tables require compact.py")
     from mandate import preflight,validate
-    preflight(I,spec,work,'brief')
+    partial=preflight(I,spec,work,'brief')
     require(work['mode']=='create','wrong mode')
     for f in spec.get('input_files',[]):require(f.get('sha256',digest(path(f['path'])))==digest(path(f['path'])),'input digest')
     pdf=path(mat['primary']);template=path(work['template'])
@@ -155,7 +159,7 @@ def run(I,O):
     pair=deck.pair(tmp,O/'proof/presentation.pdf')
     checks=dict(template=template_check,input_sha256={pdf.name:digest(pdf),template.name:digest(template)},source_sha256=digest(tmp),pdf_sha256=digest(O/'proof/presentation.pdf'),pair=pair,seconds=sum(work['durations']))
     contract=store(d/'result.json',dict(case_id=spec['case_id'],status='partial' if issues else 'complete',editable_source=source.name,export_artifact=export.name,content_map=mapping,compliance_checks=checks,exceptions=issues))
-    validate(spec,'brief',parse(contract))
+    validate(spec,'brief',parse(contract),partial=partial)
     store(d/'notes-audit.json',notes.audit(pdf,file,tmp,contract))
     shutil.copy2(tmp,source);shutil.copy2(O/'proof/presentation.pdf',export);shutil.copy2(contract,O/'result.json')
 if __name__=='__main__':run(*[Path(v).resolve() for v in (sys.argv[1:] or ['/input','/app/output'])])

@@ -55,7 +55,7 @@ def make(plan):
         need({'task.md',req,'material.json'}<=set(listed),'Missing work order or material')
         w = contract.parse(src/req)
         from mandate import preflight,validate
-        preflight(src,case,w,'rank')
+        preflight(src,case,w,'rank',plan=plan)
         need(plan['order_sha256']==listed[req],'Recheck the table, timing and ranking specification')
         article = contract.parse(src/'material.json')['primary']
         need(article in listed and w['template'] in listed,'Source or template not declared')

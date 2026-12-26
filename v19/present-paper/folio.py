@@ -33,6 +33,7 @@ def load():
     return spec,work,infile(mat['primary']),infile(work['template'])
 
 def inspect():
+    require(not any(Path.cwd().iterdir()),'inspect requires an empty working directory')
     spec,w,p,t=load()
     from mandate import enforce
     enforce(I,spec,w,inspect=True)
@@ -42,7 +43,8 @@ def inspect():
     with fitz.open(p) as pdf:
         geometry=[]
         for i,page in enumerate(pdf,1):
-            page.get_pixmap(matrix=fitz.Matrix(1.3,1.3)).save(f'original-{i:03d}.png')
+            with Path(f'original-{i:03d}.png').open('xb')as image:
+                image.write(page.get_pixmap(matrix=fitz.Matrix(1.3,1.3)).tobytes('png'))
             geometry.append(dict(page=i,size=list(page.rect),words=page.get_text('words')))
     store(Path('catalog.json'),dict(paper=digest(p),template=digest(t),case=digest(infile('case.json')),
          source=pages,geometry=geometry,template_info=deck.inventory(t),order=w))
@@ -191,7 +193,7 @@ def build(planfile,folder):
     spec,w,p,t=load()
     plan=parse(planfile)
     from mandate import preflight,validate
-    preflight(I,spec,w,'folio',[s['sec'] for s in plan['slides']],plan)
+    partial=preflight(I,spec,w,'folio',[s['sec'] for s in plan['slides']],plan)
     times=validate_inputs(spec,w,plan,p,t)
     book=Presentation(t);require(not len(book.slides) and len(book.slide_masters)==1,'preserve the source deck. Need an approved empty single-master template')
     blocks=paper.extract(p);items=[];blobs=[]
@@ -235,7 +237,11 @@ def build(planfile,folder):
         pair=deck.pair(src,pdf),review='Readability, free paraphrases, implied scope, subpanels and scientific conclusions require review against the supplied blocks.')
     result=dict(case_id=spec['case_id'],status='partial'if issues else 'complete',exceptions=issues,
         editable_source=src.name,export_artifact=pdf.name,content_map=items,previews=[f'proof/page-{i:03d}.png'for i in range(1,len(items)+1)],compliance_checks=checks)
-    validate(spec,'folio',result)
+    try:validate(spec,'folio',result,partial=partial)
+    except ValueError as exc:
+        if issues:
+            raise ValueError('problem on page(s) '+', '.join(str(v['page']) for v in issues)+': '+str(exc)) from exc
+        raise
     store(folder/'result.json',result)
 
 def main():
@@ -260,6 +266,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(dir=Path.cwd())as tmp:
             build(Path(sys.argv[2]),Path(tmp))
+            require(not any(O.iterdir()),'output occupied during review')
             for f in sorted(Path(tmp).iterdir(),key=lambda f:f.name=='result.json'):shutil.move(str(f),O/f.name)
     except Exception as exc:
         if not any(O.iterdir()):

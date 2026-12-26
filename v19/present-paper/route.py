@@ -10,9 +10,12 @@ def run(root,dest):
     if any(dest.iterdir()):
         raise ValueError('use a fresh output directory')
     from mandate import preflight
-    preflight(root,parse(root/'case.json'),parse(root/'artifacts/slide-workorder.json'),'finish')
-    plan=prepare(root,dest)
-    finish(plan,root,dest,decision=parse(dest/'source-decision.json'))
+    from mandate import stage
+    def correct(tmp):
+        preflight(root,parse(root/'case.json'),parse(root/'artifacts/slide-workorder.json'),'correction',plan=parse(root/'plan.json'))
+        plan=prepare(root,tmp)
+        finish(plan,root,tmp,decision=parse(tmp/'source-decision.json'))
+    stage(root,dest,correct)
 
 if __name__=='__main__':
     args=sys.argv[1:] or ['/input','/app/output']

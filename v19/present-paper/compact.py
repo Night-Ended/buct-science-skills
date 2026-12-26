@@ -551,7 +551,7 @@ def main(args):
         compose(prs,plan,data)
         stage='workorder'
         from mandate import preflight,validate
-        preflight(casefile.resolve().parent,case,work,'compact',[rec['seconds'] for rec,_ in data])
+        partial=preflight(casefile.resolve().parent,case,work,'compact',[rec['seconds'] for rec,_ in data],plan)
         delivery.constraints(work,prs,data,plan,evidence)
         stage='destinations'
         paths=delivery.bindings(case['output_contract'],[f'p{i:03}.png' for i in range(1,len(data)+1)])
@@ -598,7 +598,7 @@ def main(args):
             result['changes']=[dict(created=len(data),layouts=[r['layout'] for r,_ in data])]+result['changes']
             result.update(paths)
             result['deck']=paths['editable_source']
-            validate(case,'compact',result)
+            validate(case,'compact',result,partial=partial)
             delivery.validate(result)
             if build:
                 out.mkdir(parents=True,exist_ok=True)
