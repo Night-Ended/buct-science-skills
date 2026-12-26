@@ -625,10 +625,7 @@ def main(args):
             result['changes']=[dict(created=len(data),layouts=[r['layout'] for r,_ in data])]+result['changes']
             result.update(paths)
             result['deck']=paths['editable_source']
-            from mandate import cited_pair
-            taskpath = casefile.resolve().parent/'task.md'
-            prose = taskpath.read_text(encoding='utf-8-sig') if taskpath.is_file() else ''
-            validate(case,'compact',result,partial=partial,cited=cited_pair(case,plan,prose))
+            validate(case,'compact',result,partial=partial)
             delivery.validate(result)
             if build:
                 out.mkdir(parents=True,exist_ok=True)

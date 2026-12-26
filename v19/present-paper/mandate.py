@@ -40,13 +40,15 @@ def vet_text(v,place):
     obj=r'(?:previews?|render(?:ing|s)?|exports?|p(?:ng|df|ptx?)s?|images?|slides?|decks?|presentations?|deliverables?|attachments?|copies|files?)'
     act=r'(?:export|generate|render|save|write|output|return|create|issue|deliver|copy|produce|provide|attach)'
     rules=[rf"\b{ban} (?:\w+ ){{0,4}}{act}\b",rf"\b{ban} (?:(?:any|additional|extra|other|more|final|new|editable|output|temporary|local|page|diagnostic|intermediate|presentation|pdf|png) ){{0,4}}{obj}\b",
-           rf"\b{obj} (?:are |is |must be |shall be )?(?:forbidden|prohibited|disallowed|not (?:allowed|permitted|authorized|authorised))\b",
+           rf"\b{obj} (?:are |is |must be |shall be )?(?:banned|forbidden|prohibited|withheld|disallowed|not (?:allowed|permitted|authorized|authorised))\b",
            r"\b(?:(?:json|results?|analysis|review|report|text|read|outline|verification|audit|checking|pdf|pptx)[ -]only|only (?:verify|review|inspect|audit|output|return|supply|deliver|provide) (?:the )?(?:report|record|text|json|result(?:\.json)?|pdf|pptx)\b)",
            r"\b(?:starting|existing|provided|source) (?:pptx|deck|presentation|slides?)\b|\b(?:approval pending|pending approval|not yet approved|revoked|withdrawn)\b",
            r"(?:禁止|严禁|不允许|不准|不得|不要|切勿|不可|不能|请勿|勿)(?:再|仅|另行|生成|直接|额外|擅自|任何|另存|临时|输出|制作|创建|页面|导出|[ ]|单独){0,5}(?:导出|生成|保存|复制|写入|制作|交稿|交付|预览|另存|出稿|图片|附件|文件|演示稿|幻灯片|png|ppt|pdf)|(?:只|仅)(?:需|许)?(?:核查|检查|核对|核验|审阅|交付报告|输出记录|返回结果)|原稿改版|已有演示稿|待签发|撤销许可"]
     rules += [r"\b(?:not|no|never|without|forbid|refrain from) (?:any |extra |saving |producing |generating |creating |exporting )?(?:slide )?(?:previews?|exports?|pngs?|pdfs?|copies|renderings?)\b",
               r'\b(?:only|solely) (?:a |an |the )?(?:summary|report|review|audit|outline|text|json)\b',
               r'(?:仅限|只限)(?:审核|审阅|文字|文本|大纲|核验)|(?:禁止|不许|不得|请勿)(?:发出|输出|制作|创建|出具|发布|另存|生成)']
+    rules.extend([rf"\b(?:withhold|ban|do not issue|hold back|suspend) (?:\w+ ){{0,4}}{obj}\b",
+                  r"\b(?:until|pending|awaiting|only after|subject to) (?:\w+ ){0,4}(?:approval|review|consent|permission|confirmation|confirm|clearance|authorization)\b"])
     for expr in rules:
         hit=re.search(expr,text)
         if hit:raise ValueError(place+' requires permission review: '+hit.group(0))
@@ -246,8 +248,7 @@ def enforce(root,case,work,*,route='folio',times=None,plan=None,inspect=False):
         if path.suffix.lower() in ('.pptx','.ppt','.pptm','.odp') and path.resolve()!=(root/str(work.get('template',''))).resolve():
             raise ValueError('additional presentation requires clarification: '+str(path.relative_to(root)))
     vet_text(task,'task.md')
-    cited = route == 'compact' and cited_pair(case, plan, task)
-    validate(case,route,count=count,cited=cited)
+    validate(case,route,count=count)
     return may_issue_partial(case,work,mat,plan,task)
 
 def bounds(name,rule,kind,count):
@@ -264,30 +265,7 @@ def bounds(name,rule,kind,count):
     need(count>=lo and (hi is None or count<=hi),
          f'{name} has {count} items, expected at least {lo}'+('' if hi is None else f' and at most {hi}'))
 
-def cited_pair(case, plan, task):
-    """Only the compact route with minimal required keys may cite a direct written order."""
-    fields = case.get("output_contract")
-    if not (type(fields) is list and len(fields) == 2 and set(fields) == {"case_id", "status"}):
-        return False
-    s = (plan or {}).get("brief_quote")
-    if not isinstance(s, str) or not s.strip() or task.count(s.strip()) != 1:
-        return False
-    quote = s.strip()
-    lead, _, tail = task.partition(quote)
-    if lead.strip() and lead.strip()[-1] not in ".!?":
-        return False
-    if tail.strip() or case.get("mode") != "create":
-        return False
-    # No implicit, conditional or negative sentence may stand in for an instruction.
-    text = normalized(task)
-    if re.search(r"[^\x20-\x7e]|\b(?:not|cannot|doesn't|don't|mustn't|never|no|without|unless|permission|approved?|approval|consent|pending|wait|draft|example|sample|instead|forbid\w*|prohibit\w*|only|solely|after|except|review|restrict\w*|refuse\w*|deny|avoid|ignore|disregard|optional|possible|possibly|withdraw\w*|cancel\w*)\b", text):
-        return False
-    verb = r"(?:provide|deliver|supply|submit) "
-    items = r"(?:an? )?(?:editable )?pptx, (?:a )?pdf(?:,| and) (?:page |slide )?previews"
-    supplements = r"(?:, speaker notes)?(?: and result\.json(?: with page-level sources)?)?"
-    return bool(re.fullmatch(verb + items + supplements + r"\.", normalized(quote)))
-
-def validate(case,route='folio',result=None,*,count=None,partial=None,cited=False):
+def validate(case,route='folio',result=None,*,count=None,partial=None):
     if result is not None:
         status=result.get('status')
         need(status in ('complete','partial'),'unexpected result status')
@@ -310,14 +288,7 @@ def validate(case,route='folio',result=None,*,count=None,partial=None,cited=Fals
         classes.update({k:str for k in out})
         classes.update(uncertainties=list,changes=list,sources=list,speech_seconds=int,output_contract=type(fields))
     literal=dict(out,case_id=case['case_id'],status='complete')
-    if not set(('editable_source','export_artifact'))<=set(rules):
-        need(route=='compact' and cited is True and type(fields)is list and
-             set(fields)=={'case_id','status'},'confirm both authorized outputs')
-        if result is not None:
-            need(result.get('status')=='complete' and result.get('previews') and
-                 all(result.get(k)==out[k] for k in ('editable_source','export_artifact')),
-                 'explicit text order requires complete presentation, PDF and previews')
-
+    need(set(('editable_source','export_artifact'))<=set(rules),'confirm both authorized outputs')
     for k,s in rules.items():
         if isinstance(s,str):s={'type':s}
         if s is None or s is True:s={}
