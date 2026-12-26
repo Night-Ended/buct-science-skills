@@ -186,6 +186,8 @@ def edit(src, config, out):
         if r.get("flat_checked") is not True:
             raise ValueError("inspect for graphics under text")
         before = im.crop(box)
+        if before.mode == "RGBA" and before.getchannel("A").getextrema() != (255, 255):
+            raise ValueError("transparent source in label box: use layer-aware compositing")
         if target:
             if target.get("crop_sha256") and target["crop_sha256"] != hashlib.sha256(before.tobytes()).hexdigest():
                 raise ValueError("unexpected source crop")
