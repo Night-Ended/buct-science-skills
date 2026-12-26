@@ -10,23 +10,25 @@ import sys
 import sqlite3
 import tempfile
 from pathlib import Path
+from decimal import Decimal
 from collections import Counter
 
 import numpy as np
 import scipy
 from importlib.metadata import version
 from run import (Sample, Stop, font, checks, infer, fmt, require, load_rows, archive,
-                 number, finite, pack, unique, md)
+                 number, finite, pack, unique, md, real_collision)
 
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def doc(path):
+def doc(path, raw=None):
     def bad(s):
         raise Stop(f"非法常数 {s}")
-    value = json.loads(path.read_text("utf-8-sig"), object_pairs_hook=unique, parse_constant=bad)
+    value = json.loads(path.read_text("utf-8-sig") if raw is None else raw,
+                       parse_float=Decimal, object_pairs_hook=unique, parse_constant=bad)
     require(isinstance(value, dict), "需提供 JSON 对象。")
     return value
 
@@ -58,7 +60,7 @@ def validate(p, fields):
     if paired:
         require(len(groups) == 2 and not outside, "宽表配对只接受两列同量纲观测。")
     predicates = p.get("where", {})
-    require(isinstance(predicates, dict) and all(label(v) or type(v) is float for v in predicates.values()),
+    require(isinstance(predicates, dict) and all(label(v) or isinstance(v, Decimal) for v in predicates.values()),
             "where 仅处理列与常数的明确相等条件。")
     cols = p["id"] + [p[k] for k in ("locator","unit_column") if k in p]
     cols += groups if paired else [p["group"],p["value"]]
@@ -127,7 +129,8 @@ def screen(p, fields, data, rows, r):
             reject(f"{p['group']} 未核准组值 {g!r}")
             continue
         record["group"] = groups if paired else g
-        out = [k for k,v in p.get("where",{}).items() if d[k] != v]
+        out = [k for k,v in p.get("where",{}).items()
+               if (number(d[k]) if type(d[k]) is float else d[k]) != v]
         if not paired and g not in groups:
             out.append(p["group"])
         if out:
@@ -138,7 +141,9 @@ def screen(p, fields, data, rows, r):
         for name in cols:
             raw = d[name]
             z = number(raw)
-            if raw in codes or z in numeric:
+            if real_collision(raw, numeric):
+                reject(f"{name}={raw!r} 的 REAL 精度不足以区分缺测码，请核对十进制原文")
+            elif raw in codes or z in numeric:
                 absent.append(name)
             elif z is None or (z and not -135 <= z.adjusted() <= 135) or len(z.as_tuple().digits)>65:
                 reject(f"{name}={raw!r} 未声明非点值或超出可用精度")
@@ -324,18 +329,22 @@ def main():
             f=source(n)
             require(e.get("bytes",f.stat().st_size)==f.stat().st_size and
                     e.get("sha256",r["sources"][n])==r["sources"][n],f"输入 {n} 与清单不符。")
+        if args.plan is None and not binding.exists():
+            require(plan.is_relative_to(root), "默认 plan.json 越出输入目录，核实工作计划后用 --plan 明确指定。")
         require(plan.is_file(), "缺分析计划。按工单核准分组、设计、筛选、单位和比较方向，以 --plan 传入工作区 JSON。")
-        p=doc(plan)
-        r["plan"]=p
+        raw_plan = plan.read_bytes()
+        p = doc(plan, raw_plan.decode("utf-8-sig"))
+        # Keep the validated JSON object verbatim in the output, preserving number vs text.
+        r["plan"] = raw_plan.decode("utf-8-sig").strip()
         path=source(p["file"])
-        pins=dict(inputs=r["sources"],plan=sha(plan))
+        pins=dict(inputs=r["sources"],plan=hashlib.sha256(raw_plan).hexdigest())
         if binding.exists():
             require(doc(binding)==pins, "原件或计划已变化，不能认作同次复算，请重新核准。")
         dest=out/"replay"
         dest.mkdir()
         for f in ("run.py","study.py"):
             shutil.copyfile(here/f,dest/f)
-        shutil.copyfile(plan,dest/"order.json")
+        (dest/"order.json").write_bytes(raw_plan)
         (dest/"binding.json").write_text(pack(pins))
         r["replay"]="replay/study.py"
         fields,data,records=load_rows(path,p,r)
@@ -369,7 +378,9 @@ def main():
     if rows:
         r["trace"]="trace.jsonl"
         (out/"trace.jsonl").write_text("".join(pack(row)+"\n" for row in rows),encoding="utf-8")
-    (out/"result.json").write_text(json.dumps(r,ensure_ascii=False,allow_nan=False,indent=2))
+    body = [pack(k) + ": " + (v if k == "plan" else json.dumps(v, ensure_ascii=False, allow_nan=False, indent=2))
+            for k,v in r.items()]
+    (out/"result.json").write_text("{\n" + ",\n".join(body) + "\n}", encoding="utf-8")
     print(r["status"])
 
 

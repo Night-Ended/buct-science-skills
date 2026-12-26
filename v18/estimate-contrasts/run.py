@@ -54,6 +54,11 @@ def number(x):
     return D(s)
 
 
+def real_collision(raw, codes):
+    # A stored SQLite REAL cannot tell which of two decimal spellings was used.
+    return type(raw) is float and any(float(code) == raw and code != number(raw) for code in codes)
+
+
 def finite(x, field):
     z = number(x)
     require(z is not None and math.isfinite(float(z)) and (not z or float(z) != 0),
@@ -155,7 +160,7 @@ def prepare(data, fields, p, rows, r):
     numeric = {number(x) for x in codes if x is not None and not isinstance(x, str)}
     require(None not in numeric, "数值缺失码不合法，需查字典。")
     text = {x for x in codes if isinstance(x, str)}
-    buckets, errors = {}, []
+    buckets, errors, present = {}, [], {}
 
     def reject(row, why):
         row.update(status="conflict", reason=why)
@@ -175,11 +180,14 @@ def prepare(data, fields, p, rows, r):
             group = label(d[p["group"]])
             row.update(key=pack(key), group=pack(group))
             require(group in (a, b), "条件不属于计划中的两组，核对筛选范围")
+            present.setdefault(key, set()).add(group)
             v = d[p["value"]]
+            require(not real_collision(v, numeric),
+                    f"{p['value']}={v!r} 的 REAL 精度不足以区分缺测码，请核对十进制原文")
             z = number(v)
             absent = (v is None and None in codes) or (isinstance(v, str) and v in text) or z in numeric
             if absent and p.get("missing_policy","exclude") == "stop":
-                raise Stop("缺测须先复核，核准后再算")
+                raise Stop(f"键 {key!r} 的 {group!r} {p['value']} 缺测须先复核，核准后再算")
             if not absent:
                 require(z is not None, "未声明的非数值或空值，核实读数和缺失码")
                 require(not z or (-135 <= z.adjusted() <= 135 and len(z.as_tuple().digits) <= 65),
@@ -211,6 +219,11 @@ def prepare(data, fields, p, rows, r):
                     row.update(status="duplicate", reason=f"全行相同，按计划归入记录 {one['row']}")
             active[g] = one
             counts[int(g == b)] += 1
+        if paired and p.get("missing_policy") == "stop" and len(present[key]) < 2:
+            absent_group = b if a in present[key] else a
+            for row in active.values():
+                reject(row, f"键 {key!r} 缺少配对行 {p['group']}={absent_group!r}，请核对登记表")
+            continue
         incomplete = paired and (len(active) != 2 or any(o["_z"] is None for o in active.values()))
         for g, row in active.items():
             if row["_z"] is None:

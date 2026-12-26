@@ -29,7 +29,7 @@ python3 -B "$S/profile_data.py" /input/实际库名 --table 实际表名
 
 ## 一个对比的长表
 
-同一对象分两行记录，或两独立组需要逐单位检查影响时，使用 `python3 -B "$S/run.py" --plan order.json`。这一入口按 groups **第二项减第一项**，只接受一个预设差，不传 comparisons、筛选或来源列等额外项。先核清全表范围及量纲。输入已带适用的 plan.json 可省略 --plan。仅在确认可以按缺测码排除时使用默认缺测规则，需先核实就填 missing_policy 为 stop。数值码按十进制等值，文本码按原串。非法值停止。相同编号只有经授权且全行相同的导出副本才设 duplicates 为 collapse_identical。技术重复须按工单另行确认和聚合。
+同一对象分两行记录，或两独立组需要逐单位检查影响时，使用 `python3 -B "$S/run.py" --plan order.json`。这一入口按 groups **第二项减第一项**，只接受一个预设差，不传 comparisons、筛选或来源列等额外项。先核清全表范围及量纲。两个入口在输入目录内已有适用的 plan.json 时均可省略 --plan。仅在确认可以按缺测码排除时使用默认缺测规则，需先核实就填 missing_policy 为 stop。stop 同时检查缺整条配对记录。两个入口均按十进制等值比对数值码，文本码只按原串。SQLite REAL 与更高精度的数值码无法区分时先索取原始文本。非法值停止。相同编号只有经授权且全行相同的导出副本才设 duplicates 为 collapse_identical。技术重复须按工单另行确认和聚合。
 
 示例在空工作目录运行，输入和结果仅作示意。两对象的差为 1 和 3，平均差 2 mm，样本太小，避免外推。
 
