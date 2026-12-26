@@ -273,6 +273,11 @@ def main(job, folder):
             check(len(matches)==1,'no unique caption below '+key)
             label = matches[0]
             title = label.get('id')
+            if compact:
+                for attrs in (svg.attrib, label.attrib, roles[text]['attrs']):
+                    check(str(attrs.get('font-weight', 'normal')).strip() in ('normal', '400')
+                          and str(attrs.get('font-style', 'normal')).strip() == 'normal'
+                          and 'font' not in attrs, 'inspect caption weight and style: '+title)
             check(not set(label.attrib)&{'dx','dy','rotate','textLength','lengthAdjust','writing-mode'}
                   and all(c.tag==SVG+'tspan' and not c.attrib and not len(c) for c in label),
                   'positioned or formatted span '+title)
