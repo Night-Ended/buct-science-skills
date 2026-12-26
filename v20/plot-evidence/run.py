@@ -663,6 +663,14 @@ def main():
                 path.rename(output/path.name)
     if result.get("reason"):
         result["uncertainty"].append(result["reason"])
+    if result["status"] != "complete" and not (output/"matrix.pdf").is_file():
+        # A halted calculation has no publishable estimates or attachments.
+        # An explicit absence must never be mistaken for an existing path.
+        result["pairs"] = []
+        absent = ["png", "pdf", "caption", "trace", "replay", "sensitivity", "details", "missing", "plan"]
+        result["unavailable"] = absent
+        for field in absent:
+            result[field] = None
     write(output/"result.json", encode(result)+"\n")
     print(result["status"], result.get("reason", ""))
 
