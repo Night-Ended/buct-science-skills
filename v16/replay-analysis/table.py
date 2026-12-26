@@ -113,7 +113,27 @@ def inspect_source(src,case,hashes):
 def word(x):
     return type(x)==str and x.strip() and not any(ord(t)<32 for t in x)
 
-def confirm(src,case,hashes,p):
+def current_wording(name,number,line,checks):
+    """Hide only a separately superseded weight clause, never a whole source line.
+    Keep separators and the positions of every other clause. A mixed-purpose
+    withdrawal cannot cancel a separate veto or silently authorize a new action.
+    """
+    old={v["clause"] for v in checks if v.get("retired") and v.get("superseded_by")
+         and (v["source"],v["line"])==(name,number)}
+    if not old:return line
+    pieces=re.split(r"([。；;！？!?，,])",line)
+    for i in range(0,len(pieces),2):
+        part=pieces[i]
+        if part.strip() not in old:continue
+        if re.search(r"暂停|停止|排序|排名|派单|优先|首组|暂扣|放行|批准|授权|豁免|免于|不参加|排除|"
+                     r"例外|不得跳|至少|不得低于|补名|补列|表头|分隔|仅供|仅作|待定|权限|适用范围|"
+                     r"approval|eligib|release|exempt|withdraw|rescind",part,re.I):
+            raise ValueError(f"{name} 第 {number} 行“{part.strip()[:130]}”含其他控制条件，请分别核准变更范围")
+        pieces[i]=" "*len(part)
+    return "".join(pieces)
+
+
+def confirm(src,case,hashes,p,checks):
     require(set(p)=={"case_id","file","fields","sources","unit","missing","basis","evidence"}|
             ({"delimiter","table","identity","row_key","headerless","key_missing","index_name","occasion","priority","state_by"} & set(p)),"逐项核对计划字段，禁止跳过额外约束")
     require(type(p["case_id"])==type(case["case_id"]) and p["case_id"]==case["case_id"],"case_id 已变更")
@@ -179,7 +199,8 @@ def confirm(src,case,hashes,p):
             revoke=re.compile(r"撤回|撤销|撤消|取消|废止|作废|失效|重新核准|revok|withdraw|rescind",re.I)
             scope=re.compile(r"放行|暂扣|批准|授权|核准|免于|豁免|逐笔|排名|派单|排序|排除|计权|approval|eligib|release|exempt",re.I)
             for num,clause in enumerate(text,1):
-                if revoke.search(clause) and scope.search(clause):
+                current=current_wording(n,num,clause,checks)
+                if revoke.search(current) and scope.search(current):
                     raise ValueError(f"{n} 第 {num} 行含范围或批准变更，请重新核准再计算")
         for i in indices:
             require(type(i)==int and 1<=i<=len(text) and text[i-1].strip(),f"{n} 行号无效 {i}")
@@ -358,7 +379,7 @@ def check_counting_basis(src,basis,docs):
         raise ValueError(f'计权与计划 {basis} 冲突。{examples}。暂停出图，请核实 n 是独立对象数还是有效记录数，检查否定范围及原始键后另行运行')
     return checks+retired
 
-def check_measurement_order(src,p):
+def check_measurement_order(src,p,checks):
     """A veto on contradictory explicit text. Never select a measure from prose."""
     value=p['fields']['value']
     level=p['basis']
@@ -377,8 +398,9 @@ def check_measurement_order(src,p):
         text=(src/name).read_text(encoding="utf-8-sig")
         for i,line in enumerate(text.splitlines(),1):
             where=f"{name} 第 {i} 行"
+            live=current_wording(name,i,line,checks)
             if "occasion" in p and "priority" in p:
-                for clause in re.split(r"[。，；、;,.!?！？]",line):
+                for clause in re.split(r"[。，；、;,.!?！？]",live):
                     for mark in units.finditer(clause):
                         unit=mark["unit"]
                         want="records" if unit in ("扫描","扫描记录","测点","原始读数","测量记录") else "subjects"
@@ -386,7 +408,10 @@ def check_measurement_order(src,p):
                         negative=re.search(r"(?:禁止|不允许|不应|不可|不能|不要|不得|切勿|勿|不)(?:按|让|将|采用|把)?$",prefix)
                         require(bool(negative)!=(level==want),
                                 f"{where} 计权原句“{clause}”与计划 {level} 不符。请核对每票代表的单位后再排名")
-            for phrase in re.split(r"[。；;！!？?\n]",line):
+            # Continue checking direction, field eligibility and stop orders
+            # against the unmodified text, even on a line containing an old rule.
+            sep=r"[。；;！!？?\n]"
+            for phrase,weight_text in zip(re.split(sep,line),re.split(sep,live),strict=True):
                 if not phrase.strip():continue
                 for m in direction.finditer(phrase):
                     if not declaration:
@@ -400,15 +425,15 @@ def check_measurement_order(src,p):
                     require(bool(veto)!=(declaration==order+"_"+measure),
                             f"{where} 的“{m[0]}”与排序计划冲突，请核对指标与方向")
                 # Detect named subjects without assuming a domain-specific class of objects.
-                entity=re.search(r"按([A-Za-z0-9_\u4e00-\u9fff]{1,10})等权",phrase)
+                entity=re.search(r"按([A-Za-z0-9_\u4e00-\u9fff]{1,10})等权",weight_text)
                 if entity:
                     term=entity[1]
-                    if (re.search(r"每.{0,3}"+re.escape(term)+r"(?:内|的|分别).{0,40}?(?:平均值|均值)",phrase)
-                            and not re.search(r"不|禁止|无需|取消|撤销",phrase)):
+                    if (re.search(r"每.{0,3}"+re.escape(term)+r"(?:内|的|分别).{0,40}?(?:平均值|均值)",weight_text)
+                            and not re.search(r"不|禁止|无需|取消|撤销",weight_text)):
                         require(level=="subjects",f"{where} 要求先汇总到{term}，请核对分母")
-                for m in weights.finditer(phrase):
+                for m in weights.finditer(weight_text):
                     basis="records" if m[1] in ("记录","读数","观测值","观测记录","原始记录")else"subjects"
-                    veto=re.search(r"(?:禁止|不|勿|不要|不可|不得|不能|切勿)$",phrase[:m.start()])
+                    veto=re.search(r"(?:禁止|不|勿|不要|不可|不得|不能|切勿)$",weight_text[:m.start()])
                     require(bool(veto)!=(level==basis), f"{where} 的“{m[0]}”与计权计划冲突，请核对分母")
                 for part in re.split(r"[,，]",phrase):
                     if field.search(part) and re.search(r"(?:只|仅)(?:留作|作|供|用于)(?:原始)?(?:回查|溯源|核对|追溯|标识)",part):
@@ -570,7 +595,7 @@ def check_scope(texts, line, basis):
                     raise ValueError(f"task.md 第 {line} 行的计权计划与第 {j} 行“{clause}”冲突。"
                                      "确认当期授权与分母，核准前不切换算法、不交图。")
 
-def roster_inputs(src,case,hashes,p):
+def roster_inputs(src,case,hashes,p,checks):
     require(set(p)=={"roster","case_id","sources","evidence","basis","decision"}
             and p["roster"] is True, "核对名册、计权方式和原文依据")
     expected={key for key,role in core.SOURCES}
@@ -582,6 +607,8 @@ def roster_inputs(src,case,hashes,p):
     texts=(src/"task.md").read_text(encoding="utf-8-sig").splitlines()
     require(type(line)==int and 1<=line<=len(texts) and line in p["evidence"]["task.md"],
             "请列出本期任务的有效计权依据行")
+    # A roster citation must be supported by a live clause, not the retired one.
+    texts=[current_wording("task.md",i,t,checks) for i,t in enumerate(texts,1)]
     active=texts[line-1]
     loc=f"task.md 第 {line} 行"
     require(p["basis"] in ("subjects","records") and dec.get("basis")==p["basis"],
@@ -615,7 +642,7 @@ def roster_inputs(src,case,hashes,p):
     temp=dict(case_id=p["case_id"],sources=hashes,basis="subjects",unit=d["unit"],
               fields=cols,file="data.sqlite",table=d["table"],missing=d["missing"],evidence=p["evidence"])
     temp["fields"]=dict(fields,group="roster/"+d["group"])
-    notes=confirm(src,case,hashes,temp)
+    notes=confirm(src,case,hashes,temp,checks)
     rows1,roster,_=core.read_roster(src/"roster.csv",d,issues)
     if issues:raise core.Blocked(issues)
     readings=core.scan_db(src/"data.sqlite",d,roster,issues)
@@ -728,7 +755,7 @@ def check_rank_text(src,plan,spec,minimum,allow):
                 f"{spec['source']} 第 {spec['line']} 行无法确认通用豁免。局部或附条件例外不得套给所有组，先逐组核准")
 
 
-def ranking_scope(src,spec,plan,notes,rows,stats):
+def ranking_scope(src,spec,plan,notes,rows,stats,checks):
     """Validate the analysis universe before using a filtered ranking table."""
     required=2 if plan["priority"].endswith("_sd") else 1
     allow=False;exceptions=set()
@@ -754,7 +781,8 @@ def ranking_scope(src,spec,plan,notes,rows,stats):
             for doc in plan["evidence"]:
                 for i,txt in enumerate((src/doc).read_text(encoding="utf-8-sig").splitlines(),1):
                     if doc==spec["source"] and i==spec["line"]:continue
-                    require(not re.search("不参加|例外|豁免|免于|撤销|补充规定|作废",txt),f"{doc} 第 {i} 行另有范围说明，须逐组复核")
+                    active=current_wording(doc,i,txt,checks)
+                    require(not re.search("不参加|例外|豁免|免于|撤销|补充规定|作废",active),f"{doc} 第 {i} 行另有范围说明，须逐组复核")
             exceptions.add(name)
     check_rank_text(src,plan,spec,required,allow)
     first={};released=Counter();seen={}
@@ -943,16 +971,21 @@ def process(src,d,case,hashes,p,names):
     require(type(label_close) is bool,"label_close_means 须为布尔值")
     include_zero=p.pop("include_zero",False)
     require(type(include_zero) is bool,"include_zero 须为布尔值")
+    # Validate the manifest before reading any cited documents. All gates
+    # share this one decision; raw citations and evidence lines stay intact.
+    require(type(p.get("evidence")) is dict and "task.md" in p["evidence"]
+            and p["evidence"].keys()<=hashes.keys(),"核对计权依据与授权附件")
+    require(p.get("sources")==hashes and p.get("case_id")==case["case_id"],"工单或材料摘要改变，请重新核准")
+    docs=set(p["evidence"])|({"dictionary.md"} & hashes.keys())
+    basis_checks=check_counting_basis(src,p["basis"],docs)
     registered="roster" in p
     if registered:
-        p,notes,rows0,roster,seq=roster_inputs(src,case,hashes,p)
+        p,notes,rows0,roster,seq=roster_inputs(src,case,hashes,p,basis_checks)
     else:
-        notes=confirm(src,case,hashes,p)
+        notes=confirm(src,case,hashes,p,basis_checks)
         if set(p)&{"index_name","occasion","priority"}:
-            check_measurement_order(src,p)
+            check_measurement_order(src,p,basis_checks)
         rows0,roster,seq=validate(src,p,padding)
-    docs=set(original["evidence"])|({"dictionary.md"} & hashes.keys())
-    basis_checks=check_counting_basis(src,original["basis"],docs)
     precision,err=core.required_precision(rows0)
     require(not err,str(err))
     active=[r for r in rows0 if r["state"]=="use"] if "state_by" in p else rows0
@@ -966,11 +999,12 @@ def process(src,d,case,hashes,p,names):
             r["weight"]=i["weight"]
     else:
         comp=verify_weights(rows0,subjects,stats)
-    universe=ranking_scope(src,scope_spec,p,notes,rows0,stats) if "priority" in p else None
+    universe=ranking_scope(src,scope_spec,p,notes,rows0,stats,basis_checks) if "priority" in p else None
     require(stats,"没有在用组，保留原件并检查纳入条件")
     if not registered:
         task=(src/"task.md").read_text(encoding="utf-8-sig").splitlines()
-        check_scope(task,p["evidence"]["task.md"][0],p["basis"])
+        active_task=[current_wording("task.md",i,t,basis_checks) for i,t in enumerate(task,1)]
+        check_scope(active_task,p["evidence"]["task.md"][0],p["basis"])
     # Sorting never changes the identity or type of a group.
     numbers=not registered and all(re.fullmatch(r"(?:0|-?[1-9][0-9]{0,39})",g) for g in seq)
     stats.sort(key=lambda s:int(s["group"]) if numbers else seq[s["group"]])
