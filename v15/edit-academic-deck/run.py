@@ -61,10 +61,10 @@ def select(case,order,material):
         if explicit or 'register' in material or 'errata' in material:
             raise ValueError('Competing correction sources. Confirm the requested procedure.')
         if set(material)-{'primary','data','description','corrections','credit','units'}:
-            raise ValueError('Verify additional material restrictions')
+            raise ValueError('Verify additional material restrictions: '+str(sorted(set(material)-{'primary','data','description','corrections','credit','units'})))
         if set(case)-{'case_id','input_files','output_contract','instruction','task','description','constraints',
                       'instructions','allow_delivery','allow_export','allow_copy','allow_files','forbid_delivery','no_files'}:
-            raise ValueError('Verify additional case restrictions')
+            raise ValueError('Verify additional case restrictions: '+str(sorted(set(case)-{'case_id','input_files','output_contract','instruction','task','description','constraints','instructions','allow_delivery','allow_export','allow_copy','allow_files','forbid_delivery','no_files'})))
         return 'sync_path'
     # Only use the older, multi-render path for the documented editable + PDF
     # contract. The operator must check permission for original and final proofs.

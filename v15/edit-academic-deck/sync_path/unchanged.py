@@ -10,34 +10,97 @@ FILES={'editable_source':'presentation.pptx','export_artifact':'presentation.pdf
 REPORTS=('page-plan.json','changes.json','result.json')
 
 def specifications(contract):
-    if isinstance(contract,list):
-        got={}
-        for field in contract:
-            name=field.get('name') if isinstance(field,dict) else field
-            must(isinstance(name,str) and name not in got,'清单字段重名或无效')
-            got[name]=field if isinstance(field,dict) else {}
-        return got
-    must(isinstance(contract,dict),'交付清单需为字段数组或字典')
-    got={}
-    for key in ('properties','fields','required','required_fields'):
-        if key in contract:
-            sub=specifications(contract[key])
-            for k,spec in sub.items():
-                if k not in FILES: continue
-                if key in ('required','required_fields') and k in got:
-                    must(not isinstance(got[k],dict) or got[k].get('required') is not False,
-                         '清单必填与可选冲突 '+k)
-                    continue
-                must(k not in got or got[k]==spec,'清单定义冲突 '+k)
-                got[k]=spec
-    for k in FILES:
-        if k in contract:
-            if k in got:
-                must(got[k] in ({},contract[k]) and
-                     not (isinstance(contract[k],dict) and contract[k].get('required') is False),
-                     '清单定义冲突 '+k)
-            got[k]=contract[k]
-    return got
+    """Return every root obligation. A field map is not an empty required list."""
+    result={}
+    def add(name,spec,default=True):
+        must(isinstance(name,str) and name.strip()==name and name and name not in result,
+             '重名或缺失的合同字段 '+str(name))
+        if spec is None or spec is True:spec={}
+        elif isinstance(spec,str):
+            spec={'value':spec} if name in FILES and spec.lower().endswith(('.pptx','.pdf')) else {'type':spec}
+        must(type(spec) is dict,'未知合同字段说明 '+name)
+        spec=dict(spec)
+        must(type(spec.get('required',True)) is bool,name+' 的 required 必须为布尔值')
+        must(spec.get('required_if') in (None,'status=complete'),'无法核准交付条件 '+name)
+        if not default:spec.setdefault('required',False)
+        result[name]=spec
+    def add_set(fields,default=True):
+        if isinstance(fields,list):
+            for item in fields:
+                if isinstance(item,str):add(item,{})
+                else:
+                    must(isinstance(item,dict) and 'name'in item,'字段清单缺少 name')
+                    add(item['name'],{k:v for k,v in item.items() if k!='name'})
+        else:
+            must(isinstance(fields,dict),'交付字段需要字典或列表')
+            for key,spec in fields.items():add(key,spec,default)
+    if isinstance(contract,list):add_set(contract)
+    else:
+        must(isinstance(contract,dict),'交付合同需要字段字典或列表')
+        named={'required','required_fields','properties','fields'}
+        if 'properties' in contract:
+            must(contract.get('type','object')=='object','需对象型根合同')
+            named.update(('type','description','title'))
+        for name,spec in contract.items():
+            if name not in named:add(name,spec)
+        for key in ('properties','fields'):
+            if key in contract:
+                # JSON Schema properties without an explicit required list
+                # need confirmation instead of assuming all obligations away.
+                add_set(contract[key],key=='fields' or not any(k in contract for k in ('required','required_fields')))
+        for key in ('required','required_fields'):
+            if key not in contract:continue
+            required=contract[key]
+            must(isinstance(required,list),key+' 须为字段列表')
+            seen=set()
+            for item in required:
+                if isinstance(item,str):name=item;spec={}
+                else:
+                    must(isinstance(item,dict) and 'name' in item,key+' 缺少 name')
+                    name=item['name'];spec={k:v for k,v in item.items() if k!='name'}
+                must(isinstance(name,str) and name not in seen,key+' 重复或无效字段')
+                seen.add(name)
+                if name not in result:add(name,spec)
+                f=result[name]
+                must(f.get('required') is not False and spec.get('required',True) is True and
+                     all(k not in f or (type(f[k]) is type(v) and f[k]==v) for k,v in spec.items()),
+                     '清单必填与可选或字段声明冲突 '+name)
+                f.update(spec);f['required']=True
+    return result
+
+def same(a,b):
+    if type(a) is not type(b):return False
+    if isinstance(a,list):return len(a)==len(b) and all(same(x,y) for x,y in zip(a,b))
+    if isinstance(a,dict):return a.keys()==b.keys() and all(same(a[k],b[k]) for k in a)
+    return a==b
+
+def complete_fields(contract,result):
+    """Validate the proposed final status before any rendering. Reject unsupported rules."""
+    types={'array':(list,),'object':(dict,),'string':(str,),'str':(str,),'integer':(int,),
+           'number':(int,float),'boolean':(bool,),'null':(type(None),),'path':(str,),'file':(str,)}
+    for name,spec in specifications(contract).items():
+        if name not in result:
+            must(not spec.get('required',True) and spec.get('required_if') is None,
+                 '无法完整提供合同字段 '+name+'，暂停交付')
+            continue
+        unknown=set(spec)-{'type','required','required_if','description','title','enum','value','const'}
+        must(not unknown,'合同字段 '+name+' 含未核定要求 '+str(sorted(unknown)))
+        value=result[name]
+        if 'type'in spec:
+            kind=spec['type']
+            must(kind in types and type(value) in types[kind],name+' 交付类型不符')
+            if kind in ('path','file'):
+                must(name in FILES or (name=='page_plan' and value==REPORTS[0]) or
+                     (name=='change_log' and value==REPORTS[1]),name+' 交付文件未经核实')
+        if 'enum' in spec:
+            must(isinstance(spec['enum'],list) and any(same(value,v) for v in spec['enum']),name+' 不在允许值内')
+        for key in ('const','value'):
+            if key in spec:must(same(value,spec[key]),name+' 与合同规定值不符')
+
+
+    if isinstance(contract,dict):
+        ambiguous=set(contract).intersection(('required','required_fields','properties','fields'))
+        must(not ambiguous,'合同容器与逐字段要求冲突，需确认根级交付字段 '+str(sorted(ambiguous)))
 
 def requested_path(k,spec,*,completing=False):
     if isinstance(spec,dict):

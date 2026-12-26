@@ -5,9 +5,9 @@ import fitz
 from pptx import Presentation
 from sync import prepare,sync,must
 from proof import inputs,digest,layout_check,render_proof,inventory
-from slide_scope import check_fields
+from slide_scope import check_fields,check_text
 from source_check import corroborate
-from unchanged import plan_outputs,publish
+from unchanged import plan_outputs,publish,complete_fields
 
 def read(p):
     return json.loads(p.read_text(encoding='utf-8-sig'))
@@ -52,9 +52,13 @@ def run(src=Path('/input'),work=Path('/app/work'),out=Path('/app/output'),manual
         result=dict(failure)
         contract=case.get('output_contract',{})
         w=read(source('artifacts/slide-workorder.json'))
-        check_fields(w,bool(manual))
+        must(not manual,'外部改稿未经逐对象授权，不可进入自动交付流程')
+        check_fields(w)
+        check_text(case,'case')
         task=source('task.md').read_text(encoding='utf-8-sig') if (src/'task.md').exists() else ''
+        check_text({'task':task},'task.md')
         mat=read(source('material.json'))
+        check_text(mat,'material')
         raw,versions=inputs(w,source,mat)
         # No temporary directory, file write, presentation serialization or
         # subprocess is needed to distinguish verification from real revision.
@@ -104,6 +108,11 @@ def run(src=Path('/input'),work=Path('/app/work'),out=Path('/app/output'),manual
         if not manual:
             from book_review import verify_book
             checks['cell_review']=verify_book(raw['starting'],data,log)
+        if 'authorized_shapes' in w:
+            checks['authorized_shapes']=w['authorized_shapes']
+            checks['verified_scope']=[dict(page=e['page'],kind=e['kind'],shape_id=e['shape_id'],
+                                         permission=e['authority']) for e in observed
+                                      if e['changed'] or e.get('linked_change')]
         doc=Presentation(io.BytesIO(data))
         if 'template' in raw: checks['template']=layout_check(raw,doc)
         if locks_checked: checks['object_scope']=locks_checked
@@ -128,11 +137,7 @@ def run(src=Path('/input'),work=Path('/app/work'),out=Path('/app/output'),manual
             result.update(change_count=len(log),no_changes=verify_only,
                           summary=(f"核对 {mat['corrections']}（{'、'.join(sources)}）与原稿 "
                                    f"{len(observed)} 处，实际 {len(log)} 处变更。"+notice))
-        fields=contract.get('required',contract.get('required_fields',[])) if isinstance(contract,dict) else contract
-        fields=[v['name'] if isinstance(v,dict) else v for v in fields or []
-                if not isinstance(v,dict) or v.get('required',True)]
-        missing=[k for k in fields if k not in result]
-        must(not missing,'请按真实合同补填 '+str(missing))
+        complete_fields(contract,dict(result,status='complete'))
 
         media={}
         if 'editable_source' in paths: media['editable_source']=data
@@ -144,6 +149,7 @@ def run(src=Path('/input'),work=Path('/app/work'),out=Path('/app/output'),manual
             checks.update(rendered=False,visual_review='未导出 PDF 或预览，未进行画面与像素核对')
         versions['outputs']={names[k]:digest(media[k]) for k in paths}
         result['status']='complete'
+        complete_fields(contract,result)
         publish(out,[(path,media[k]) for k,path in paths.items()]+
                 [('page-plan.json',encoded(plan)),('changes.json',encoded(log)),('result.json',encoded(result))])
     except Exception as e:

@@ -5,7 +5,7 @@ from decimal import Decimal
 from zipfile import ZipFile, ZIP_DEFLATED
 from lxml import etree as E
 from openpyxl.utils import range_boundaries, get_column_letter
-from slide_scope import resolve_locks,check_target
+from slide_scope import resolve_locks,check_target,allowlist
 
 NS = {k:'http://schemas.openxmlformats.org/'+v for k,v in
       dict(p='presentationml/2006/main', a='drawingml/2006/main',
@@ -234,6 +234,7 @@ def apply(data,w,rules,stage):
     must(type(w['allow_notes']) is bool and all(type(a) is int for a in w['edit_pages']+w['frozen']),'页码或备注授权类型有误')
     must(len(set(w['edit_pages']+w['frozen']))==len(w['edit_pages']+w['frozen']),'编辑页或锁定页重复')
     locks=resolve_locks(deck,pages,NS,w)
+    permitted=allowlist(deck,pages,NS,w)
     allowed=set(w['edit_pages'])
     frozen=set(w['frozen'])
     must(not allowed&frozen and allowed|frozen<=set(range(1,count+1)),'页码授权冲突')
@@ -265,10 +266,12 @@ def apply(data,w,rules,stage):
             extra.update(shared_view_of=sessions[i]['chart_pages'][0],linked_change=changed)
         if changed:
             must(stage!='verify',label+' 回读不符')
-            if kind!='notes': check_target(i,shape,NS,locks,label)
+            if kind!='notes': check_target(i,shape,NS,locks,label,permitted)
             must(i in allowed and (kind!='notes' or w['allow_notes'] is True),label+' 未授权')
             if writing and not mirror: change(r['new'])
         if i in allowed:
+            if permitted is not None and changed:
+                extra['authority']='allow_notes' if kind=='notes' else 'authorized_shapes'
             edits=[dict(path=n.getroottree().getpath(n),before=x,after=n.text or '') for n,x in before.items() if x!=(n.text or '')]
             log.append(dict(page=i,shape_id=int(nv.get('id')),kind=kind,location=where,part=part,
                             leaf_edits=edits,before=s,after=r['new'] if changed else s,

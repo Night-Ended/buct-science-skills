@@ -5,26 +5,75 @@ DENY={'protected_objects','protected_shapes','frozen_objects','frozen_shapes',
       'locked_objects','locked_shapes'}
 DELIVERY={'allow_delivery','allow_files','allow_export','allow_copy','no_files','forbid_delivery'}
 KNOWN=DENY|DELIVERY|{'allow_notes','edit_pages','frozen'}
-SCOPE=re.compile(r'(?:^|_)(?:protect\w*|lock\w*|frozen|freeze\w*|allow\w*|restrict\w*|'
-                 r'permission\w*|immutable|forbid\w*|den(?:y|ied)\w*|editable|writable|'
-                 r'exclu[ds]\w*|readonly|read_only|scope|edit|no_edit|no_touch|'
-                 r'can_edit|do_not\w*|modifiable|access|authori[sz]ation|acl|'
-                 r'(?:may|can|must_not)_(?:modify|write|change)|block(?:ed|list)|whitelist|blacklist|'
-                 r'unchangeable|unmodifiable|(?:preserve|fixed|keep|no_changes?)_(?:objects?|shapes?|pages?|notes))'
-                 r'(?:_|$)|(?:objects?|shapes?)_(?:only|rules|limits|constraints|policy)|锁|禁止|权限|保护|冻结')
+# Closed input schema. Metadata does not confer edit permissions.
+TEXT={'task','instruction','instructions','description','constraints'}
+META={'mode','count','seconds','durations','source_sha256','starting','template','language','audience'}
+SUPPORTED=KNOWN|TEXT|META|{'authorized_shapes'}
+
+def check_text(obj,origin):
+    for field in TEXT.intersection(obj):
+        text=obj[field]
+        if not isinstance(text,str):
+            raise ValueError(f'{origin}.{field} 内含未解析的结构化条件，先核准授权')
+        if re.search(r'(?i)\b(?:authori[zs]ed|permitted|allowed|writable|editable)[ _-]+(?:shapes?|objects?|ids?)\b|'
+                     r'\b(?:shapes?|objects?)\s*(?:#|ID\b|[0-9])|(?:仅限|允许|许可|授权)(?:修改|更改)?(?:形状|对象)(?:号|编号|列表|[ #0-9])',text):
+            raise ValueError(f'{origin}.{field} 含未核定的文字对象授权，先核实页码和形状编号')
 
 def check_fields(w,manual=False):
-    for field in w:
-        if field in DELIVERY and type(w[field]) is not bool:
-            raise ValueError(f'{field} 必须为明确布尔许可')
-        key=re.sub(r'([a-z])([A-Z])',r'\1_\2',field).lower().replace('-','_')
-        if field not in KNOWN and SCOPE.search(key):
-            raise ValueError(f'未知授权限制 {field}，需明确适用范围')
-        if field in DENY:
-            if not isinstance(w[field],list):
-                raise ValueError(f'{field} 需要对象列表')
-            if manual and w[field]:
-                raise ValueError(f'通用导出未核验 {field}，须逐对象比较原件')
+    if not isinstance(w,dict):
+        raise ValueError('需要唯一工作单对象')
+    unknown=set(w)-SUPPORTED
+    if unknown:
+        raise ValueError('未知字段或授权范围 '+', '.join(sorted(unknown))+'。请先核定权限，不可忽略')
+    check_text(w,'workorder')
+    for field in ('language','audience','mode','template','starting'):
+        if field in w and not isinstance(w[field],str):
+            raise ValueError(field+' 应为文字，不接受嵌套权限')
+    for field in DELIVERY|{'allow_notes'}:
+        if field in w and type(w[field]) is not bool:
+            raise ValueError(f'{field} 必须是明确布尔许可')
+    for field in DENY|{'edit_pages','frozen','authorized_shapes'}:
+        if field not in w:continue
+        if not isinstance(w[field],list):
+            raise ValueError(f'{field} 需要列表')
+        if manual and (field=='authorized_shapes' or (field in DENY and w[field])):
+            raise ValueError(f'通用导出未核验 {field}，须逐对象比较原件')
+
+def allowlist(deck,pages,ns,w):
+    """A shape ID is local to its slide. Group authority is never inherited."""
+    if 'authorized_shapes' not in w:return None
+    entries=w['authorized_shapes']
+    allowed=set(w['edit_pages'])
+    index=objects(deck,pages,ns)
+    bound=set()
+    if not (all(type(x) is int for x in entries) or all(type(x) is dict for x in entries)):
+        raise ValueError('authorized_shapes 须统一使用正整数或页号加形状编号，不能混用')
+    for spec in entries:
+        name=None
+        if type(spec) is int:
+            if len(allowed)!=1:
+                raise ValueError('多页 authorized_shapes 必须逐个给出 page 和 shape_id')
+            page=next(iter(allowed));sid=spec
+        else:
+            if set(spec)-{'page','shape_id','name'} or not {'page','shape_id'}<=set(spec):
+                raise ValueError('authorized_shapes 对象须明确 page 和 shape_id，不可附加未核定条件')
+            page,sid=spec['page'],spec['shape_id']
+            if 'name' in spec:
+                name=spec['name']
+                if not isinstance(name,str) or not name.strip():
+                    raise ValueError('authorized_shapes 名称须与原稿一致')
+        if type(page) is not int or page not in allowed or type(sid) is not int or sid<1:
+            raise ValueError(f'authorized_shapes 不明或越出编辑页 P{page} #{sid}')
+        key=page,sid
+        node=index.get(key)
+        if key in bound or node is None or (name is not None and node.get('name')!=name):
+            raise ValueError(f'authorized_shapes P{page} #{sid} 重复、不存在或对象名称不符')
+        shape=node.getparent().getparent()
+        if shape.tag not in ('{'+ns['p']+'}sp','{'+ns['p']+'}graphicFrame') or shape.xpath('ancestor::p:grpSp',namespaces=ns):
+            raise ValueError(f'authorized_shapes P{page} #{sid} 组合或复杂对象须逐项核定')
+        bound.add(key)
+    return bound
+
 
 def objects(deck,pages,ns):
     result={}
@@ -75,7 +124,14 @@ def resolve_locks(deck,pages,ns,w):
     return {key:dict(page=key[0],shape_id=key[1],name=index[key].get('name'),field=field)
             for key,field in locks.items()}
 
-def check_target(page,shape,ns,locks,label):
+def check_target(page,shape,ns,locks,label,permitted):
+    if permitted is not None:
+        candidates=shape.xpath('./*/p:cNvPr',namespaces=ns)
+        if len(candidates)!=1:
+            raise ValueError(label+' authorized_shapes 不能唯一确定原生形状')
+        sid=int(candidates[0].get('id'))
+        if (page,sid) not in permitted:
+            raise ValueError(f'{label} 不在 authorized_shapes 白名单 P{page} #{sid}，不得改写该对象及其底表')
     for n in shape.xpath('./*/p:cNvPr|ancestor::p:grpSp/p:nvGrpSpPr/p:cNvPr',namespaces=ns):
         item=locks.get((page,int(n.get('id'))))
         if item:
