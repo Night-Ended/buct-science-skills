@@ -75,6 +75,9 @@ def literal(text, quote):
     bad = set()
     for m in NUMBER.finditer(text):
         bad.update(range(m.start() + 1, m.end()))
+    # Do not detach a three-digit group separated by a space.
+    for m in re.finditer(r"(?<!\d)\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3})+(?!\d)", text):
+        bad.update(range(m.start() + 1, m.end()))
     k = source.find(key)
     while k >= 0:
         end = k + len(key)
@@ -82,7 +85,8 @@ def literal(text, quote):
             for j in range(1, len(key)):
                 gap = text[pos[k+j-1]+1:pos[k+j]]
                 given = quote[offsets[j-1]+1:offsets[j]]
-                if bool(gap) != bool(given) and "\n" not in gap + given:
+                digits = key[j-1].isdecimal() and key[j].isdecimal()
+                if bool(gap) != bool(given) and (digits or "\n" not in gap + given):
                     break
             else:
                 return True
