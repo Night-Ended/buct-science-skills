@@ -14,6 +14,8 @@ import contract, rank_talk
 rank_talk.make(contract.parse(Path("/app/work/plan.json")))
 ~~~
 
+排名路线中 review.method.scope 仅表示核准的记录范围，all 为全体，window 为明确有界连续区间。仍须核对清单、原文、单位、边界、步长、样本数和每个单元格。
+
 ### 签发前的明细检查
 
 排名简报生成前先核对表和原始明细。evidence/facts.json 列出每组行号、次数、单次读数、聚合结果与展示名次。对逐条计算的百分数，另列合并分母的对照值，后者不能替换报告的均值。原始值为精确分数，显示值按委托取舍。逐句记录见 evidence/claims.json。可直接用完整陈述匹配具名组的均值、组内观测次数、两档名次和明确的计算先后关系。若无可靠绑定，partial 仅保留标注的 evidence/draft.json 及定位资料，不得拿草稿放映。

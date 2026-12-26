@@ -18,11 +18,24 @@ def same(a,b):
     if type(a)is list:return len(a)==len(b) and all(same(x,y)for x,y in zip(a,b))
     return a==b
 
+def normalized(v):
+    return " ".join(v.split()).casefold().translate(str.maketrans({"’":"'","‘":"'","ʼ":"'","＇":"'"}))
+
+def partial_clause(v,place):
+    """Parse the same prohibition once per scalar, preserving linked restrictions."""
+    t=normalized(v)
+    matches=list(PARTIAL_BAN.finditer(t))
+    for m in matches:
+        rest=t[m.end():].lstrip()
+        # Never drop a shared negation before a coordinated object or action.
+        if rest and rest[0] not in '.!?;。！？；':
+            raise ValueError(place+' review combined delivery restrictions: '+t[m.start():][:150])
+    return PARTIAL_BAN.sub(' ',t),bool(matches)
+
 def vet_text(v,place):
     need(type(v)is str,place+' must be plain text')
-    text=' '.join(v.split()).lower().replace('’',"'")
+    text,_=partial_clause(v,place)
     text=re.sub(r'\bno (?:extra |additional )?(?:images?|previews?|copies|files?) (?:(?:are|is) )?(?:needed|required|necessary)\b','',text)
-    text=PARTIAL_BAN.sub(' ',text)
     ban=r"(?:do not|don't|never|forbid(?:den)?|without permission|not permitted|not allowed|may not|must not|shall not|cannot|no|avoid)"
     obj=r'(?:previews?|render(?:ing|s)?|exports?|p(?:ng|df|ptx?)s?|images?|slides?|decks?|presentations?|deliverables?|attachments?|copies|files?)'
     act=r'(?:export|generate|render|save|write|output|return|create|issue|deliver|copy|produce|provide|attach)'
@@ -59,8 +72,12 @@ def may_issue_partial(case,work,material,plan,task):
     # Only the client can grant this. Every source may narrow it.
     grants=[];denials=[]
     def visit(v,path):
+        if isinstance(v,str):
+            if partial_clause(v,path)[1]:denials.append(path)
+            return
         if isinstance(v,list):
             for j,u in enumerate(v):visit(u,path+f'[{j}]')
+            return
         if not isinstance(v,dict):return
         for name,x in v.items():
             k=key(name);loc=path+'.'+name
@@ -69,10 +86,10 @@ def may_issue_partial(case,work,material,plan,task):
                 if (k in PARTIAL) != x:denials.append(loc)
                 elif k in PARTIAL and path in ('case','workorder'):grants.append(loc)
             elif isinstance(x,(list,dict)):visit(x,loc)
-            elif isinstance(x,str) and k in TEXT|VARIANTS|{'title','description'} and PARTIAL_BAN.search(' '.join(x.split())):
-                denials.append(loc)
+            elif isinstance(x,str) and k in TEXT|VARIANTS|{'title','description'}:
+                visit(x,loc)
     for obj,path in [(case,'case'),(work,'workorder'),(material,'material'),(plan,'plan')]:visit(obj,path)
-    if PARTIAL_BAN.search(' '.join(task.split())):denials.append('task.md')
+    visit(task,'task.md')
     if denials:return 'partial delivery excluded by '+', '.join(denials)
     if not grants:return 'no explicit partial delivery grant'
     return True
@@ -123,6 +140,10 @@ def enforce(root,case,work,*,route='folio',times=None,plan=None,inspect=False):
                     if isinstance(rec,str):continue
                     need(type(rec)is dict,p+' requires a file record')
                     walk({k:z for k,z in rec.items() if k not in ('path','sha256','bytes','size','mime_type','role','type','name')},p+f'[{index}]')
+                continue
+            if k=='allow_locator_repair':
+                need(route=='compact' and raw==k and place in ('case','workorder') and type(v)is bool,
+                     p+' requires an explicit boolean for the short-talk route')
                 continue
             if k=='correction':
                 need(route=='correction' and place=='workorder' and raw=='correction','use the authorized source correction route only')
@@ -196,6 +217,17 @@ def enforce(root,case,work,*,route='folio',times=None,plan=None,inspect=False):
         if not isinstance(obj,dict):return
         for name,value in obj.items():
             label=key(name)
+            if route=='compact' and place=='plan' and name=='allow_locator_repair':
+                need(type(value)is bool,'plan.allow_locator_repair must be boolean')
+                continue
+            if route=='rank' and place=='plan.review.method' and name=='scope':
+                # This is a data filter, never a grant of authority. The full
+                # protocol must still pass reconcile.check before rendering.
+                review=plan.get('review')
+                need(type(review)is dict and review.get('method') is obj and
+                     review.get('recompute') is True and type(value)is str and value in ('all','window'),
+                     'review the source selection in plan.review.method.scope')
+                continue
             # The human outline uses a mandatory plain text scope for the
             # scientific limitations on every page. Only that field is prose.
             if re.fullmatch(r'plan[.]slides\[[0-9]+\]',place) and name=='scope' and type(value)is str:
@@ -214,7 +246,8 @@ def enforce(root,case,work,*,route='folio',times=None,plan=None,inspect=False):
         if path.suffix.lower() in ('.pptx','.ppt','.pptm','.odp') and path.resolve()!=(root/str(work.get('template',''))).resolve():
             raise ValueError('additional presentation requires clarification: '+str(path.relative_to(root)))
     vet_text(task,'task.md')
-    validate(case,route,count=count)
+    cited = route == 'compact' and cited_pair(case, plan, task)
+    validate(case,route,count=count,cited=cited)
     return may_issue_partial(case,work,mat,plan,task)
 
 def bounds(name,rule,kind,count):
@@ -231,7 +264,30 @@ def bounds(name,rule,kind,count):
     need(count>=lo and (hi is None or count<=hi),
          f'{name} has {count} items, expected at least {lo}'+('' if hi is None else f' and at most {hi}'))
 
-def validate(case,route='folio',result=None,*,count=None,partial=None):
+def cited_pair(case, plan, task):
+    """Only the compact route with minimal required keys may cite a direct written order."""
+    fields = case.get("output_contract")
+    if not (type(fields) is list and len(fields) == 2 and set(fields) == {"case_id", "status"}):
+        return False
+    s = (plan or {}).get("brief_quote")
+    if not isinstance(s, str) or not s.strip() or task.count(s.strip()) != 1:
+        return False
+    quote = s.strip()
+    lead, _, tail = task.partition(quote)
+    if lead.strip() and lead.strip()[-1] not in ".!?":
+        return False
+    if tail.strip() or case.get("mode") != "create":
+        return False
+    # No implicit, conditional or negative sentence may stand in for an instruction.
+    text = normalized(task)
+    if re.search(r"[^\x20-\x7e]|\b(?:not|cannot|doesn't|don't|mustn't|never|no|without|unless|permission|approved?|approval|consent|pending|wait|draft|example|sample|instead|forbid\w*|prohibit\w*|only|solely|after|except|review|restrict\w*|refuse\w*|deny|avoid|ignore|disregard|optional|possible|possibly|withdraw\w*|cancel\w*)\b", text):
+        return False
+    verb = r"(?:provide|deliver|supply|submit) "
+    items = r"(?:an? )?(?:editable )?pptx, (?:a )?pdf(?:,| and) (?:page |slide )?previews"
+    supplements = r"(?:, speaker notes)?(?: and result\.json(?: with page-level sources)?)?"
+    return bool(re.fullmatch(verb + items + supplements + r"\.", normalized(quote)))
+
+def validate(case,route='folio',result=None,*,count=None,partial=None,cited=False):
     if result is not None:
         status=result.get('status')
         need(status in ('complete','partial'),'unexpected result status')
@@ -254,7 +310,14 @@ def validate(case,route='folio',result=None,*,count=None,partial=None):
         classes.update({k:str for k in out})
         classes.update(uncertainties=list,changes=list,sources=list,speech_seconds=int,output_contract=type(fields))
     literal=dict(out,case_id=case['case_id'],status='complete')
-    need(set(('editable_source','export_artifact'))<=set(rules),'confirm both authorized outputs')
+    if not set(('editable_source','export_artifact'))<=set(rules):
+        need(route=='compact' and cited is True and type(fields)is list and
+             set(fields)=={'case_id','status'},'confirm both authorized outputs')
+        if result is not None:
+            need(result.get('status')=='complete' and result.get('previews') and
+                 all(result.get(k)==out[k] for k in ('editable_source','export_artifact')),
+                 'explicit text order requires complete presentation, PDF and previews')
+
     for k,s in rules.items():
         if isinstance(s,str):s={'type':s}
         if s is None or s is True:s={}

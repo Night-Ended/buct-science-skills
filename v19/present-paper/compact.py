@@ -253,6 +253,32 @@ def whole_quote(full,start,stop,lines):
     last=stop in ends or re.search(r'[.!?。！？]$',key) or re.match(r'[.!?。！？](?:\s|$)',after)
     return bool(first and last)
 
+def locator_consent(root,case,work,plan,edits,data):
+    if not edits:return
+    from mandate import normalized, key, VARIANTS, TEXT
+    require(plan.get('allow_locator_repair') is True,'no locator repair requested')
+    grant=[x['allow_locator_repair']for x in (case,work) if 'allow_locator_repair'in x]
+    require(grant and all(x is True for x in grant),'confirm locator repair in the original case or work order')
+    def restriction(v):
+        if isinstance(v,list):return any(restriction(item)for item in v)
+        if isinstance(v,dict):
+            return any(restriction(z) for k,z in v.items() if isinstance(z,(dict,list)) or key(k) in TEXT|VARIANTS)
+        if not isinstance(v,str):return False
+        return bool(re.search(r"\b(?:(?:no|never|must not|don't|do not|cannot|may not|not allowed|not permitted|keep|retain|preserve|locked|freeze|unchanged)\b[^.?!;]{0,90}\b(?:change|correct|update|repair|locator|figure|number|page)s?\b|(?:locator|figure number|page number)s?\b[^.?!;]{0,60}\b(?:unchanged|fixed|locked|not permitted|prohibited)\b)|(?:不得|禁止|不许|请勿|不能|保留|锁定)[^。；]{0,30}(?:图号|页码|定位|修改|更正)",normalized(v)))
+    docs=[case,work]
+    for name in ('material.json','task.md'):
+        f=root/name
+        if f.is_file():docs.append(read(f) if f.suffix=='.json' else f.read_text(encoding='utf-8-sig'))
+    require(not any(restriction(x) for x in docs),'check conflicting locator restriction')
+    for i in set(e['slide']for e in edits):
+        row,_=data[i-1];hint=plan['slides'][i-1]['figure'];fig=row['figure']
+        require(fig['kind']=='data' and canon(hint['caption'])==fig['caption_text'],'need one full matching data caption')
+        focus=row.get('focus')
+        require(focus and not row.get('check_caption_subject') and
+                any(owner==focus for _,owner in row.get('caption_readings',[])) and
+                any(owner==focus for _,_,owner in row.get('source_readings',[])),
+                'confirm same named subject in quotation, slide and caption before locator repair')
+
 def resolve(pdf, plan, edits, evidence):
     pages, caps = index(pdf)
     evidence['unread_pages']=[i for i,(text,_) in enumerate(pages,1) if not text]
@@ -552,6 +578,7 @@ def main(args):
         stage='workorder'
         from mandate import preflight,validate
         partial=preflight(casefile.resolve().parent,case,work,'compact',[rec['seconds'] for rec,_ in data],plan)
+        locator_consent(casefile.resolve().parent,case,work,plan,edits,data)
         delivery.constraints(work,prs,data,plan,evidence)
         stage='destinations'
         paths=delivery.bindings(case['output_contract'],[f'p{i:03}.png' for i in range(1,len(data)+1)])
@@ -598,7 +625,10 @@ def main(args):
             result['changes']=[dict(created=len(data),layouts=[r['layout'] for r,_ in data])]+result['changes']
             result.update(paths)
             result['deck']=paths['editable_source']
-            validate(case,'compact',result,partial=partial)
+            from mandate import cited_pair
+            taskpath = casefile.resolve().parent/'task.md'
+            prose = taskpath.read_text(encoding='utf-8-sig') if taskpath.is_file() else ''
+            validate(case,'compact',result,partial=partial,cited=cited_pair(case,plan,prose))
             delivery.validate(result)
             if build:
                 out.mkdir(parents=True,exist_ok=True)
