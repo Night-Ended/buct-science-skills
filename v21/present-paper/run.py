@@ -49,6 +49,13 @@ def locate(text, quote):
                 c.isascii() and c.isalpha())
         truncated = ((needle[-1].isdigit() and attached(right))
                      or (needle[0].isdigit() and attached(left)))
+        # Check spaced scientific notation and multi-letter unit suffixes.
+        if needle[-1].isdigit() and re.match(
+                r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻^]|\s*[×·]\s*10\s*(?:\^|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻])", text[b:]):
+            truncated = True
+        if (re.search(r"\d[A-Za-zμµ°Ω]+$", needle)
+                and re.match(r"[A-Za-z0-9μµΩ⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻^]|[/·][A-Za-zμµΩ]", text[b:])):
+            truncated = True
         if actual[pos:stop + 1] == wanted and not truncated:
             if match is None:
                 match = dict(start=a, end=b, line=text.count("\n", 0, a) + 1,
